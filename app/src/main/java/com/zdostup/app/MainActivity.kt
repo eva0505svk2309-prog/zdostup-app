@@ -94,7 +94,8 @@ class MainActivity : AppCompatActivity() {
                 conn.text = "Подключено"
                 conn.setTextColor(0xFF3ED598.toInt())
                 power.setBackgroundResource(R.drawable.power_on)
-                timer.text = formatElapsed(System.currentTimeMillis() - startedAt)
+                val since = VpnServiceHolder.connectedAt().takeIf { it > 0 } ?: startedAt
+                timer.text = formatElapsed(System.currentTimeMillis() - since)
             }
             is VpnServiceHolder.State.Connecting -> {
                 conn.text = "Подключение…"
@@ -259,7 +260,10 @@ class MainActivity : AppCompatActivity() {
             append("Задержка: ").append(meta.optInt("ping", 0)).append(" мс\n")
             append("Осталось дней: ").append(meta.optInt("days", 0)).append("\n")
             append("Тариф: ").append(meta.optString("plan", "—")).append("\n")
-            append("Конфиг получен: ").append(if (ConfigStore.load(this@MainActivity) != null) "да" else "нет")
+            append("Конфиг получен: ").append(if (ConfigStore.load(this@MainActivity) != null) "да" else "нет").append("\n")
+            val prefs = getSharedPreferences("zd_diag", MODE_PRIVATE)
+            val savedError = prefs.getString("last_error", null) ?: VpnServiceHolder.lastError()
+            append("Последняя ошибка: ").append(savedError ?: "нет")
         }
         AlertDialog.Builder(this).setTitle("Диагностика").setMessage(txt).setPositiveButton("Закрыть", null).show()
     }
@@ -282,10 +286,14 @@ class MainActivity : AppCompatActivity() {
                 if (err != null) { toast(err); return@runOnUiThread }
                 val prep = android.net.VpnService.prepare(this)
                 if (prep != null) {
-                    try { startActivityForResult(prep, 1001) } catch (e: Exception) { toast("Не удалось запросить доступ к VPN") }
-                } else {
-                    startVpn()
-                }
+                    AlertDialog.Builder(this)
+                        .setTitle("Разрешение VPN")
+                        .setMessage("Android может использовать только один VPN одновременно. Если включён Proton VPN или другой VPN, сначала отключите его, затем разрешите подключение «Защищённый доступ».")
+                        .setNegativeButton("Отмена", null)
+                        .setPositiveButton("Открыть настройки") { _, _ ->
+                            try { startActivityForResult(prep, 1001) } catch (e: Exception) { toast("Не удалось открыть системное разрешение VPN") }
+                        }.show()
+                } else { startVpn() }
             }
         }
     }

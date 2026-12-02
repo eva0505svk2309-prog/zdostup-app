@@ -10,6 +10,7 @@ import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import libv2ray.Libv2ray
 import java.io.File
+import android.content.Context
 
 /**
  * Туннель VPN: Xray-core читает пакеты напрямую из TUN (xray.tun.fd), без tun2socks.
@@ -58,7 +59,8 @@ class VpnService : VpnService() {
         } catch (e: Exception) { }
         tun = builder.establish()
         if (tun == null) {
-            VpnServiceHolder.set(VpnServiceHolder.State.Disconnected("Не удалось создать туннель"))
+            saveError("Не удалось создать VPN-туннель. Проверьте, не включён ли другой VPN.")
+            VpnServiceHolder.set(VpnServiceHolder.State.Disconnected("Не удалось создать VPN-туннель"))
             stopSelf(); return START_NOT_STICKY
         }
 
@@ -72,7 +74,9 @@ class VpnService : VpnService() {
                 controller.setIsRunning(true)
                 VpnServiceHolder.set(VpnServiceHolder.State.Connected(server))
             } catch (e: Exception) {
-                VpnServiceHolder.set(VpnServiceHolder.State.Disconnected(e.message ?: "Ошибка ядра"))
+                val msg = e.message ?: "Ошибка запуска VPN-ядра"
+                saveError(msg)
+                VpnServiceHolder.set(VpnServiceHolder.State.Disconnected(msg))
                 stopSelf()
             }
         }
@@ -89,6 +93,13 @@ class VpnService : VpnService() {
     }
 
     override fun onRevoke() { try { core?.stopLoop() } catch (e: Exception) { }; stopSelf() }
+
+    private fun saveError(message: String) {
+        getSharedPreferences("zd_diag", Context.MODE_PRIVATE).edit()
+            .putString("last_error", message)
+            .putLong("last_error_at", System.currentTimeMillis())
+            .apply()
+    }
 
     companion object {
         const val CH = "zd_vpn"
