@@ -1,0 +1,7 @@
+<resources>
+  <style name="Theme.ZD" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+    <item name="android:statusBarColor">#0F1115</item>
+    <item name="android:navigationBarColor">#0F1115</item>
+    <item name="android:windowBackground">#0F1115</item>
+  </style>
+</resources>
