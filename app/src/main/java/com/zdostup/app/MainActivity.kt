@@ -54,7 +54,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    override fun onNewIntent(i: Intent?) {
+    override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
         setIntent(i)
         handleDeepLink(i)
@@ -280,7 +280,7 @@ class MainActivity : AppCompatActivity() {
             val err = ConfigStore.fetchAndSave(this)
             runOnUiThread {
                 if (err != null) { toast(err); return@runOnUiThread }
-                val prep = VpnService.prepare(this)
+                val prep = android.net.VpnService.prepare(this)
                 if (prep != null) {
                     try { startActivityForResult(prep, 1001) } catch (e: Exception) { toast("Не удалось запросить доступ к VPN") }
                 } else {
