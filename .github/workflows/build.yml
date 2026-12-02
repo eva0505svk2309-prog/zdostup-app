@@ -50,3 +50,17 @@ jobs:
         with:
           name: app-release
           path: app/build/outputs/apk/release/app-release.apk
+
+      - name: Name APK
+        run: cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/zashishchenny-dostup-1.0.1.apk
+      - name: Publish v1.0.1 release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.1
+          name: Защищённый доступ 1.0.1
+          body: |
+            Подписанный Android-клиент. Добавлена диагностика ошибок и предупреждение о конфликте с другим VPN.
+          files: app/build/outputs/apk/release/zashishchenny-dostup-1.0.1.apk
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
