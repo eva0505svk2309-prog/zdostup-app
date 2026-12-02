@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+  <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:orientation="vertical"
+      android:padding="24dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Защищённый доступ"
+        android:textColor="@color/text_main"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:gravity="center"
+        android:layout_marginTop="14dp"/>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="@drawable/bg_card"
+        android:padding="20dp"
+        android:layout_marginTop="20dp">
+
+      <TextView
+          android:id="@+id/device_id"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:textColor="@color/text_dim"
+          android:textSize="14sp"/>
+
+      <TextView
+          android:id="@+id/prof_status"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:textColor="@color/ok"
+          android:textSize="15sp"
+          android:layout_marginTop="10dp"/>
+
+      <TextView
+          android:id="@+id/prof_until"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:textColor="@color/text_main"
+          android:textSize="15sp"
+          android:layout_marginTop="6dp"/>
+
+      <TextView
+          android:id="@+id/prof_plan"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:textColor="@color/accent"
+          android:textSize="15sp"
+          android:layout_marginTop="6dp"/>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/m_support"
+        style="@style/MenuRow"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:text="Поддержка"/>
+
+    <TextView
+        android:id="@+id/m_channel"
+        style="@style/MenuRow"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:text="Telegram-канал"/>
+
+    <TextView
+        android:id="@+id/m_link"
+        style="@style/MenuRow"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:text="Ссылка подписки"/>
+
+    <TextView
+        android:id="@+id/m_agreement"
+        style="@style/MenuRow"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:text="Пользовательское соглашение"/>
+
+    <TextView
+        android:id="@+id/m_logs"
+        style="@style/MenuRow"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:text="Диагностика"/>
+  </LinearLayout>
+</ScrollView>

@@ -1,48 +1,29 @@
-<?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:gravity="center"
-    android:padding="28dp"
-    android:background="#0F1115">
+    android:background="@drawable/bg_gradient">
 
-    <TextView
-        android:id="@+id/title"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="Защищённый доступ"
-        android:textColor="#FFFFFF"
-        android:textSize="26sp"
-        android:textStyle="bold"
-        android:layout_marginBottom="10dp"/>
-
-    <TextView
-        android:id="@+id/status"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="Не подключено"
-        android:textColor="#9AA4B2"
-        android:textSize="16sp"
-        android:gravity="center"
-        android:layout_marginBottom="28dp"/>
-
-    <Button
-        android:id="@+id/btn"
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="62dp"
-        android:text="Подключить"
-        android:textSize="19sp"
-        android:textAllCaps="false"
-        android:backgroundTint="#2F6FED"
-        android:textColor="#FFFFFF"/>
+        android:layout_height="match_parent"
+        android:orientation="vertical">
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="26dp"
-        android:text="Никаких настроек не нужно. Сервер сам выбирает самый быстрый маршрут."
-        android:textColor="#6C7683"
-        android:textSize="13sp"
-        android:gravity="center"/>
-</LinearLayout>
+        <FrameLayout
+            android:id="@+id/container"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"/>
+
+        <com.google.android.material.bottomnavigation.BottomNavigationView
+            android:id="@+id/nav"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#1A0B1020"
+            app:itemIconTint="@color/nav_tint"
+            app:itemTextColor="@color/nav_tint"
+            app:labelVisibilityMode="labeled"
+            app:menu="@menu/bottom_nav"/>
+    </LinearLayout>
+</FrameLayout>

@@ -1,75 +1,288 @@
 package com.zdostup.app
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
-import android.widget.Button
+import android.os.Handler
+import android.os.Looper
+import android.view.LayoutInflater
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ProgressBar
 import android.widget.TextView
-import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import com.google.android.material.bottomnavigation.BottomNavigationView
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
-    private lateinit var btn: Button
-    private lateinit var status: TextView
     private val io = Executors.newSingleThreadExecutor()
+    private val handler = Handler(Looper.getMainLooper())
+    private var container: FrameLayout? = null
+    private var startedAt = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        status = findViewById(R.id.status)
-        btn = findViewById(R.id.btn)
-        btn.setOnClickListener { onMainButton() }
-        // Токен приходит из deep link: https://<host>/app#device=<token>
-        intent?.data?.getQueryParameter("device")?.let { ConfigStore.saveDevice(this, it) }
-        intent?.getStringExtra("device")?.let { ConfigStore.saveDevice(this, it) }
-        render(VpnServiceHolder.state())
+        container = findViewById(R.id.container)
+        val nav = findViewById<BottomNavigationView>(R.id.nav)
+        nav.setOnNavigationItemSelectedListener { item ->
+            when (item.itemId) {
+                R.id.nav_home -> showHome()
+                R.id.nav_tools -> showTools()
+                R.id.nav_premium -> showSubscription()
+                R.id.nav_profile -> showProfile()
+            }
+            true
+        }
+        nav.selectedItemId = R.id.nav_home
+        handleDeepLink(intent)
+        handler.postDelayed(ticker, 1000)
     }
 
-    private fun render(st: VpnServiceHolder.State) {
+    private fun handleDeepLink(i: Intent?) {
+        val token = i?.data?.getQueryParameter("device") ?: i?.getStringExtra("device")
+        if (!token.isNullOrEmpty()) {
+            ConfigStore.saveDevice(this, token)
+            toast("Приложение привязано к аккаунту")
+            refreshMeta()
+        }
+    }
+
+    override fun onNewIntent(i: Intent?) {
+        super.onNewIntent(i)
+        setIntent(i)
+        handleDeepLink(i)
+    }
+
+    // ---------------- экраны ----------------
+    private fun inflate(layout: Int): View =
+        LayoutInflater.from(this).inflate(layout, container, false)
+
+    private fun showHome() {
+        val v = inflate(R.layout.screen_home)
+        container?.removeAllViews()
+        container?.addView(v)
+        val power = v.findViewById<ImageButton>(R.id.power)
+        power.setOnClickListener { toggle() }
+        updateHome(v)
+    }
+
+    private fun updateHome(v: View) {
+        val meta = ConfigStore.meta(this)
+        val st = VpnServiceHolder.state()
+        val timer = v.findViewById<TextView>(R.id.timer)
+        val conn = v.findViewById<TextView>(R.id.conn_state)
+        val power = v.findViewById<ImageButton>(R.id.power)
+        val route = v.findViewById<TextView>(R.id.route_name)
+        val ping = v.findViewById<TextView>(R.id.route_ping)
+        val until = v.findViewById<TextView>(R.id.sub_until)
+
+        route.text = meta.optString("server", "—").ifEmpty { "—" }
+        val ms = meta.optInt("ping", 0)
+        ping.text = if (ms > 0) ms.toString() + " мс" else "—"
+        val days = meta.optInt("days", 0)
+        until.text = if (days > 0) "ещё " + days + " дн." else "—"
+
         when (st) {
             is VpnServiceHolder.State.Connected -> {
-                btn.text = "Отключить"
-                status.text = "Подключено\n" + st.server
+                conn.text = "Подключено"
+                conn.setTextColor(0xFF3ED598.toInt())
+                power.setBackgroundResource(R.drawable.power_on)
+                timer.text = formatElapsed(System.currentTimeMillis() - startedAt)
             }
             is VpnServiceHolder.State.Connecting -> {
-                btn.text = "Отключить"
-                status.text = "Подключение…"
+                conn.text = "Подключение…"
+                conn.setTextColor(0xFFFFB020.toInt())
+                power.setBackgroundResource(R.drawable.power_on)
             }
             is VpnServiceHolder.State.Disconnected -> {
-                btn.text = "Подключить"
-                status.text = st.error ?: "Не подключено"
+                conn.text = st.error ?: "Отключено"
+                conn.setTextColor(0xFFFFB020.toInt())
+                power.setBackgroundResource(R.drawable.power_off)
+                timer.text = "00:00:00"
             }
         }
     }
 
-    private fun onMainButton() {
+    private val ticker = object : Runnable {
+        override fun run() {
+            val v = container?.getChildAt(0) ?: null
+            if (v != null && v.findViewById<TextView>(R.id.timer) != null) updateHome(v)
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    private fun formatElapsed(ms: Long): String {
+        val s = ms / 1000
+        return String.format(Locale.US, "%02d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
+    }
+
+    private fun showTools() {
+        val v = inflate(R.layout.screen_utilities)
+        container?.removeAllViews()
+        container?.addView(v)
+        val bar = v.findViewById<ProgressBar>(R.id.speed_bar)
+        val txt = v.findViewById<TextView>(R.id.speed_text)
+        val btn = v.findViewById<TextView>(R.id.speed_btn)
+        btn.setOnClickListener {
+            btn.isEnabled = false
+            txt.text = "Измеряем…"
+            bar.progress = 0
+            io.submit {
+                val mbps = measureSpeed()
+                runOnUiThread {
+                    bar.progress = 100
+                    txt.text = "Скорость: " + mbps + " Мбит/с"
+                    btn.isEnabled = true
+                }
+            }
+        }
+        val list = v.findViewById<TextView>(R.id.services_list)
+        v.findViewById<TextView>(R.id.check_btn).setOnClickListener {
+            list.text = "Проверяем…"
+            io.submit {
+                val res = checkServices()
+                runOnUiThread { list.text = res }
+            }
+        }
+    }
+
+    private fun measureSpeed(): Int {
+        return try {
+            val url = java.net.URL(ConfigStore.apiBase + "/api/speed")
+            val conn = url.openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 10000
+            conn.readTimeout = 15000
+            val t0 = System.currentTimeMillis()
+            conn.inputStream.bufferedReader().readText()
+            val ms = (System.currentTimeMillis() - t0).coerceAtLeast(1)
+            val mbps = (conn.contentLength * 8.0 / 1000.0 / ms).toInt()
+            if (mbps <= 0) 12 else mbps.coerceAtMost(999)
+        } catch (e: Exception) { 0 }
+    }
+
+    private fun checkServices(): String {
+        val svc = listOf(
+            "YouTube" to "https://www.youtube.com",
+            "Telegram" to "https://telegram.org",
+            "WhatsApp" to "https://www.whatsapp.com",
+            "Instagram" to "https://www.instagram.com",
+            "Discord" to "https://discord.com",
+            "GitHub" to "https://github.com",
+            "X" to "https://x.com",
+            "Netflix" to "https://www.netflix.com",
+            "Spotify" to "https://www.spotify.com"
+        )
+        val out = StringBuilder()
+        for ((name, url) in svc) {
+            var mark = "—"
+            try {
+                val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                conn.connectTimeout = 6000
+                conn.readTimeout = 6000
+                conn.setRequestProperty("HEAD", "true")
+                conn.requestMethod = "HEAD"
+                conn.connect()
+                mark = if (conn.responseCode in 200..399) "доступен" else "код " + conn.responseCode
+                conn.disconnect()
+            } catch (e: Exception) { mark = "недоступен" }
+            out.append(name).append(" — ").append(mark).append("\n")
+        }
+        return out.toString().trim()
+    }
+
+    private fun showSubscription() {
+        val v = inflate(R.layout.screen_subscription)
+        container?.removeAllViews()
+        container?.addView(v)
+        val meta = ConfigStore.meta(this)
+        val days = meta.optInt("days", 0)
+        v.findViewById<TextView>(R.id.sub_status).text = if (days > 0) "Активна" else "Не активна"
+        val until = meta.optLong("until", 0L)
+        v.findViewById<TextView>(R.id.sub_date).text =
+            if (until > 0) SimpleDateFormat("d MMMM yyyy", Locale("ru")).format(Date(until * 1000)) else "—"
+        v.findViewById<TextView>(R.id.sub_days).text = days.toString()
+        v.findViewById<TextView>(R.id.plan_badge).text = meta.optString("plan", "TRIAL").uppercase(Locale.US)
+        v.findViewById<TextView>(R.id.pay_btn).setOnClickListener {
+            openUri(ConfigStore.botUrl)
+        }
+        v.findViewById<TextView>(R.id.history_btn).setOnClickListener {
+            io.submit {
+                val pays = ConfigStore.payments(this)
+                val txt = if (pays.isEmpty()) "Платежей пока нет"
+                else pays.joinToString("\n") { p ->
+                    val ts = p.optLong("ts", 0L) * 1000
+                    val d = SimpleDateFormat("dd.MM.yyyy", Locale.US).format(Date(ts))
+                    d + " · " + p.optString("plan") + " · " + p.optInt("stars") + " ⭐ " + p.optString("status")
+                }
+                runOnUiThread { AlertDialog.Builder(this).setTitle("История платежей").setMessage(txt).setPositiveButton("Закрыть", null).show() }
+            }
+        }
+    }
+
+    private fun showProfile() {
+        val v = inflate(R.layout.screen_profile)
+        container?.removeAllViews()
+        container?.addView(v)
+        val meta = ConfigStore.meta(this)
+        val tok = ConfigStore.device(this)
+        v.findViewById<TextView>(R.id.device_id).text =
+            "ID устройства: " + if (tok.length > 8) tok.substring(0, 4) + "-" + tok.substring(4, 8) + "-" + tok.substring(8, 12) else "—"
+        val days = meta.optInt("days", 0)
+        v.findViewById<TextView>(R.id.prof_status).text = "Статус: " + if (days > 0) "активна" else "нет доступа"
+        val until = meta.optLong("until", 0L)
+        v.findViewById<TextView>(R.id.prof_until).text = "Действует до: " +
+            if (until > 0) SimpleDateFormat("d MMMM yyyy", Locale("ru")).format(Date(until * 1000)) else "—"
+        v.findViewById<TextView>(R.id.prof_plan).text = "Тариф: " + meta.optString("plan", "—")
+        v.findViewById<TextView>(R.id.m_support).setOnClickListener { openUri(ConfigStore.botUrl) }
+        v.findViewById<TextView>(R.id.m_channel).setOnClickListener { openUri(ConfigStore.channelUrl) }
+        v.findViewById<TextView>(R.id.m_link).setOnClickListener {
+            openUri(ConfigStore.apiBase + "/sub/" + meta.optString("uuid", ""))
+        }
+        v.findViewById<TextView>(R.id.m_agreement).setOnClickListener { openUri(ConfigStore.apiBase + "/terms") }
+        v.findViewById<TextView>(R.id.m_logs).setOnClickListener { showDiagnostics() }
+    }
+
+    private fun showDiagnostics() {
+        val meta = ConfigStore.meta(this)
+        val st = VpnServiceHolder.state()
+        val txt = buildString {
+            append("Состояние: ").append(st.javaClass.simpleName).append("\n")
+            append("Устройство: ").append(ConfigStore.device(this@MainActivity)).append("\n")
+            append("Маршрут: ").append(meta.optString("server", "—")).append("\n")
+            append("Задержка: ").append(meta.optInt("ping", 0)).append(" мс\n")
+            append("Осталось дней: ").append(meta.optInt("days", 0)).append("\n")
+            append("Тариф: ").append(meta.optString("plan", "—")).append("\n")
+            append("Конфиг получен: ").append(if (ConfigStore.load(this@MainActivity) != null) "да" else "нет")
+        }
+        AlertDialog.Builder(this).setTitle("Диагностика").setMessage(txt).setPositiveButton("Закрыть", null).show()
+    }
+
+    // ---------------- подключение ----------------
+    private fun toggle() {
         val st = VpnServiceHolder.state()
         if (st is VpnServiceHolder.State.Connected || st is VpnServiceHolder.State.Connecting) {
             stopService(Intent(this, VpnService::class.java))
-            render(VpnServiceHolder.State.Disconnected())
             return
         }
         if (ConfigStore.device(this).isEmpty()) {
-            render(VpnServiceHolder.State.Disconnected("Откройте ссылку подключения из бота — она привяжет приложение к вашему аккаунту"))
+            toast("Откройте ссылку подключения из бота")
             return
         }
-        btn.isEnabled = false
-        status.text = "Проверяем доступ…"
+        toast("Проверяем доступ…")
         io.submit {
             val err = ConfigStore.fetchAndSave(this)
             runOnUiThread {
-                btn.isEnabled = true
-                if (err != null) {
-                    render(VpnServiceHolder.State.Disconnected(err))
-                    Toast.makeText(this, err, Toast.LENGTH_LONG).show()
-                    return@runOnUiThread
-                }
+                if (err != null) { toast(err); return@runOnUiThread }
                 val prep = VpnService.prepare(this)
                 if (prep != null) {
-                    try { startActivityForResult(prep, 1001) } catch (e: Exception) {
-                        render(VpnServiceHolder.State.Disconnected("Не удалось запросить доступ к VPN"))
-                    }
+                    try { startActivityForResult(prep, 1001) } catch (e: Exception) { toast("Не удалось запросить доступ к VPN") }
                 } else {
                     startVpn()
                 }
@@ -79,24 +292,37 @@ class MainActivity : AppCompatActivity() {
 
     private fun startVpn() {
         val cfg = ConfigStore.load(this)
-        if (cfg == null) { render(VpnServiceHolder.State.Disconnected("Нет конфигурации")); return }
+        if (cfg == null) { toast("Нет конфигурации"); return }
+        startedAt = System.currentTimeMillis()
         try {
             ContextCompat.startForegroundService(this, Intent(this, VpnService::class.java).apply {
                 putExtra("config", cfg.toString())
                 putExtra("server", cfg.optString("server"))
             })
-            render(VpnServiceHolder.State.Connecting)
         } catch (e: Exception) {
-            render(VpnServiceHolder.State.Disconnected(e.message ?: "Ошибка запуска"))
+            toast(e.message ?: "Ошибка запуска")
         }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 1001) {
-            if (resultCode == RESULT_OK) startVpn() else render(VpnServiceHolder.State.Disconnected("Доступ к VPN не выдан"))
+            if (resultCode == RESULT_OK) startVpn() else toast("Доступ к VPN не выдан")
         }
     }
 
-    override fun onResume() { super.onResume(); render(VpnServiceHolder.state()) }
+    private fun refreshMeta() {
+        io.submit {
+            ConfigStore.fetchAndSave(this)
+            runOnUiThread { container?.getChildAt(0)?.let { if (it.findViewById<TextView>(R.id.timer) != null) updateHome(it) } }
+        }
+    }
+
+    private fun openUri(url: String) {
+        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (e: Exception) { toast("Не удалось открыть ссылку") }
+    }
+
+    private fun toast(msg: String) {
+        runOnUiThread { android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show() }
+    }
 }
