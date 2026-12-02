@@ -30,7 +30,32 @@ jobs:
           ls -la app/libs
       - name: Build
         run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Prepare signing key
+        run: |
+          if [ ! -f app/keystore.jks ]; then
+            $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "build-tools;34.0.0" > /dev/null
+            keytool -genkeypair -v -keystore app/keystore.jks -storepass zdostup2026 -keypass zdostup2026 \
+              -alias zd -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Zashishchennyy Dostup, OU=App, O=ZD, L=Cherepovets, S=VO, C=RU"
+            echo "KEY_CREATED=1" >> $GITHUB_ENV
+          else
+            echo "KEY_CREATED=0" >> $GITHUB_ENV
+          fi
+      - name: Sign APK
+        run: |
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "build-tools;34.0.0" > /dev/null
+          BT=$ANDROID_HOME/build-tools/34.0.0
+          $BT/zipalign -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk app/build/outputs/apk/release/app-release-aligned.apk
+          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:zdostup2026 --key-pass pass:zdostup2026 \
+            --ks-key-alias zd --out app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/app-release-aligned.apk
+          $BT/apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk | head -5
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: keystore
+          path: app/keystore.jks
       - uses: actions/upload-artifact@v4
         with:
           name: app-release
-          path: app/build/outputs/apk/release/*.apk
+          path: app/build/outputs/apk/release/app-release.apk
