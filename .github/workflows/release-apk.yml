@@ -43,5 +43,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          asset_url=$(gh api repos/${{ github.repository }}/releases/tags/v1.0.3 --jq .upload_url | sed 's/{?name,label}//')
-          curl --fail-with-body -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/vnd.android.package-archive" --data-binary @zashishchenny-dostup-1.0.3.apk "${asset_url}?name=zashishchenny-dostup-1.0.3.apk&label=Android%20APK"
+          gh release upload v1.0.3 zashishchenny-dostup-1.0.3.apk --repo "${{ github.repository }}" --clobber
