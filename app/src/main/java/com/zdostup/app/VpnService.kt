@@ -41,7 +41,7 @@ class VpnService : android.net.VpnService() {
                 .addAddress("10.10.0.2", 30).addRoute("0.0.0.0", 0)
                 .addAddress("fd00:1:fd00:1::2", 126).addRoute("::", 0)
                 .addDnsServer("1.1.1.1").addDnsServer("2606:4700:4700::1111")
-                .addDisallowedApplication(packageName).establish()
+                .establish()
             if (tun == null) { shutdown("Не удалось создать VPN-туннель"); return START_NOT_STICKY }
             coreTunFd = ParcelFileDescriptor.dup(tun!!.fileDescriptor).detachFd()
         } catch (t: Throwable) { shutdown(t.message ?: "Ошибка VPN-туннеля"); return START_NOT_STICKY }

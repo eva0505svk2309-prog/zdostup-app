@@ -4,6 +4,7 @@ import android.content.Context
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 /**
  * Конфиг Xray от нашего сервера: сервер сам выбирает лучший маршрут.
@@ -71,7 +72,8 @@ object ConfigStore {
             }
         }
         return try {
-            val obj = get(ctx, "$apiBase/api/client-config?device=$tok")
+            val enc = URLEncoder.encode(tok, "UTF-8")
+            val obj = get(ctx, "$apiBase/api/client-config?device=$enc")
                 ?: return "Сервер недоступен"
             if (!obj.optBoolean("ok", false)) return obj.optString("error", "Ошибка сервера")
             saveConfig(ctx, obj)
@@ -96,7 +98,8 @@ object ConfigStore {
         val tok = device(ctx)
         if (tok.isEmpty()) return emptyList()
         return try {
-            val obj = get(ctx, "$apiBase/api/payments/history?device=$tok") ?: return emptyList()
+            val enc = URLEncoder.encode(tok, "UTF-8")
+            val obj = get(ctx, "$apiBase/api/payments/history?device=$enc") ?: return emptyList()
             val arr = obj.optJSONArray("payments") ?: return emptyList()
             (0 until arr.length()).map { arr.getJSONObject(it) }
         } catch (e: Exception) { emptyList() }
