@@ -47,4 +47,3 @@ jobs:
           gh release create v1.0.6 zashishchenny-dostup-1.0.6.apk --repo "${{ github.repository }}" \
             --title "Защищённый доступ 1.0.6" \
             --notes "Мульти-маршрутный клиент: балансировщик Xray сам выбирает живой маршрут, исправлены проверка трафика через VPN, URL-кодирование токена и устойчивость запуска." \
-            --make-latest
