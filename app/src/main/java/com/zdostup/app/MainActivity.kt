@@ -275,11 +275,7 @@ class MainActivity : AppCompatActivity() {
             stopService(Intent(this, VpnService::class.java))
             return
         }
-        if (ConfigStore.device(this).isEmpty()) {
-            toast("Откройте ссылку подключения из бота")
-            return
-        }
-        toast("Проверяем доступ…")
+        toast(if (ConfigStore.device(this).isEmpty()) "Готовим первое подключение…" else "Проверяем доступ…")
         io.submit {
             val err = ConfigStore.fetchAndSave(this)
             runOnUiThread {
