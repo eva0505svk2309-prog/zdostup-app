@@ -9,6 +9,8 @@ import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import libv2ray.Libv2ray
+import libv2ray.CoreCallbackHandler
+import android.util.Log
 import java.io.File
 import android.content.Context
 
@@ -43,6 +45,7 @@ class VpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIF_ID, notification())
+        if (worker?.isAlive == true || core != null) return START_STICKY
         if (intent == null) { stopSelf(); return START_NOT_STICKY }
         val cfg = intent.getStringExtra("config") ?: run { stopSelf(); return START_NOT_STICKY }
         val server = intent.getStringExtra("server") ?: "server"
@@ -68,13 +71,20 @@ class VpnService : VpnService() {
         worker = Thread {
             try {
                 Libv2ray.initCoreEnv(filesDir.absolutePath, "")
-                val controller = Libv2ray.newCoreController(null)
+                val callback = object : CoreCallbackHandler {
+                    override fun startup(): Long = 0L
+                    override fun shutdown(): Long = 0L
+                    override fun onEmitStatus(code: Long, message: String?): Long {
+                        if (!message.isNullOrBlank()) Log.i("ZD-Xray", "[$code] $message")
+                        return 0L
+                    }
+                }
+                val controller = Libv2ray.newCoreController(callback)
                 core = controller
                 controller.startLoop(cfg, tun!!.fd)
-                controller.setIsRunning(true)
                 VpnServiceHolder.set(VpnServiceHolder.State.Connected(server))
-            } catch (e: Exception) {
-                val msg = e.message ?: "Ошибка запуска VPN-ядра"
+            } catch (t: Throwable) {
+                val msg = t.message ?: t.javaClass.simpleName ?: "Ошибка запуска VPN-ядра"
                 saveError(msg)
                 VpnServiceHolder.set(VpnServiceHolder.State.Disconnected(msg))
                 stopSelf()
