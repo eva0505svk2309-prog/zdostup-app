@@ -272,7 +272,9 @@ class MainActivity : AppCompatActivity() {
     private fun toggle() {
         val st = VpnServiceHolder.state()
         if (st is VpnServiceHolder.State.Connected || st is VpnServiceHolder.State.Connecting) {
-            stopService(Intent(this, VpnService::class.java))
+            VpnServiceHolder.set(VpnServiceHolder.State.Disconnected())
+            ContextCompat.startForegroundService(this, Intent(this, VpnService::class.java).setAction(VpnService.ACTION_STOP))
+            container?.getChildAt(0)?.let { if (it.findViewById<TextView>(R.id.timer) != null) updateHome(it) }
             return
         }
         toast(if (ConfigStore.device(this).isEmpty()) "Готовим первое подключение…" else "Проверяем доступ…")
