@@ -8,6 +8,7 @@ import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -226,6 +227,30 @@ class MainActivity : AppCompatActivity() {
         v.findViewById<TextView>(R.id.plan_badge).text = meta.optString("plan", "TRIAL").uppercase(Locale.US)
         v.findViewById<TextView>(R.id.pay_btn).setOnClickListener {
             openUri(ConfigStore.botUrl)
+        }
+        // Промокод: активация продлевает доступ на срок кода.
+        v.findViewById<EditText>(R.id.promo_code).setOnClickListener { }
+        v.findViewById<TextView>(R.id.promo_btn).setOnClickListener {
+            val code = v.findViewById<EditText>(R.id.promo_code).text?.toString().orEmpty().trim()
+            val note = v.findViewById<TextView>(R.id.promo_note)
+            if (code.isEmpty()) {
+                note.visibility = View.VISIBLE
+                note.text = "Введите промокод"
+                return@setOnClickListener
+            }
+            note.visibility = View.VISIBLE
+            note.text = "Проверяю…"
+            io.submit {
+                val err = ConfigStore.redeemPromo(this, code)
+                runOnUiThread {
+                    if (err == null) {
+                        note.text = "Промокод активирован. Доступ продлён."
+                        showSubscription()
+                    } else {
+                        note.text = err
+                    }
+                }
+            }
         }
         v.findViewById<TextView>(R.id.history_btn).setOnClickListener {
             io.submit {
