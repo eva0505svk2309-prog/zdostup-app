@@ -135,4 +135,38 @@ object ConfigStore {
             (0 until arr.length()).map { arr.getJSONObject(it) }
         } catch (e: Exception) { emptyList() }
     }
+
+    /** Активация промокода: сервер продлевает доступ этому устройству.
+     *  Возвращает null при успехе, иначе — текст ошибки. */
+    fun redeemPromo(ctx: Context, code: String): String? {
+        val tok = device(ctx)
+        if (tok.isEmpty()) return "Сначала подключитесь — устройство ещё не зарегистрировано"
+        return try {
+            val enc = URLEncoder.encode(tok, "UTF-8")
+            val body = JSONObject()
+                .put("device", tok)
+                .put("code", code.trim())
+            val conn = URL("$apiBase/api/promo/redeem").openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.connectTimeout = 30000
+            conn.readTimeout = 60000
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.setRequestProperty("Accept", "application/json")
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val codeResp = conn.responseCode
+            val text = (if (codeResp in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.readText().orEmpty()
+            val obj = try { JSONObject(text) } catch (e: Exception) { JSONObject() }
+            if (obj.optBoolean("ok", false)) {
+                // Сервер продлил доступ — обновляем локальный конфиг и метаданные.
+                fetchAndSave(ctx)
+                null
+            } else {
+                obj.optString("error", "Промокод не активирован")
+            }
+        } catch (e: Exception) {
+            friendly(e)
+        }
+    }
 }
