@@ -84,7 +84,7 @@ class VpnService : android.net.VpnService() {
                 while (!stopping.get() && attempt < 3) {
                     attempt++
                     try {
-                        Thread.sleep(3000 * attempt)
+                        Thread.sleep(3000L * attempt)
                         runCatching { core?.stopLoop() }; core = null
                         runCatching { tun?.close() }; tun = null
                         tun = Builder().setSession("Защищённый доступ").setMtu(1280)
