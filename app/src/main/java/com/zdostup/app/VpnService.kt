@@ -13,7 +13,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class VpnService : android.net.VpnService() {
     private var tun: ParcelFileDescriptor? = null
-    private var coreTunFd: Int = -1
     private var core: CoreController? = null
     private var worker: Thread? = null
     private val stopping = AtomicBoolean(false)
@@ -37,13 +36,14 @@ class VpnService : android.net.VpnService() {
         val server = intent.getStringExtra("server") ?: "server"
         stopping.set(false); VpnServiceHolder.set(VpnServiceHolder.State.Connecting)
         try {
+            // Exclude this package so Xray outbound sockets do not loop back into the VPN.
             tun = Builder().setSession("Защищённый доступ").setMtu(1280)
                 .addAddress("10.10.0.2", 30).addRoute("0.0.0.0", 0)
                 .addAddress("fd00:1:fd00:1::2", 126).addRoute("::", 0)
                 .addDnsServer("1.1.1.1").addDnsServer("2606:4700:4700::1111")
+                .addDisallowedApplication(packageName)
                 .establish()
             if (tun == null) { shutdown("Не удалось создать VPN-туннель"); return START_NOT_STICKY }
-            coreTunFd = ParcelFileDescriptor.dup(tun!!.fileDescriptor).detachFd()
         } catch (t: Throwable) { shutdown(t.message ?: "Ошибка VPN-туннеля"); return START_NOT_STICKY }
 
         worker = Thread({
@@ -55,7 +55,8 @@ class VpnService : android.net.VpnService() {
                     override fun onEmitStatus(code: Long, message: String?): Long { if (!message.isNullOrBlank()) Log.i("ZD-Xray", "[$code] $message"); return 0L }
                 }
                 core = Libv2ray.newCoreController(callback)
-                core!!.startLoop(cfg, coreTunFd)
+                // libv2ray reads the Android TUN directly; keep the owning PFD open until stop.
+                core!!.startLoop(cfg, tun!!.fd)
                 if (!core!!.isRunning) throw IllegalStateException("VPN-ядро не запустилось")
                 // Core startup is not connectivity. Verify real HTTPS through the established VPN.
                 var ok = false; var last: Throwable? = null
@@ -80,8 +81,7 @@ class VpnService : android.net.VpnService() {
     @Synchronized private fun shutdown(error: String?) {
         if (!stopping.compareAndSet(false, true) && error == null) return
         runCatching { core?.stopLoop() }; core = null
-        // The duplicated fd is owned and closed by Xray. Close the service-owned descriptor once.
-        runCatching { tun?.close() }; tun = null; coreTunFd = -1
+        runCatching { tun?.close() }; tun = null
         saveError(error)
         VpnServiceHolder.set(VpnServiceHolder.State.Disconnected(error))
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }; stopSelf()
