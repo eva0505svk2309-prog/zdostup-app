@@ -158,8 +158,8 @@ class MainActivity : AppCompatActivity() {
         return try {
             val url = java.net.URL(ConfigStore.apiBase + "/api/speed")
             val conn = url.openConnection() as java.net.HttpURLConnection
-            conn.connectTimeout = 10000
-            conn.readTimeout = 15000
+            conn.connectTimeout = 30000
+            conn.readTimeout = 60000
             val t0 = System.currentTimeMillis()
             conn.inputStream.bufferedReader().readText()
             val ms = (System.currentTimeMillis() - t0).coerceAtLeast(1)

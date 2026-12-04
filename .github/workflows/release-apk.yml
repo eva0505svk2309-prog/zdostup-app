@@ -37,13 +37,13 @@ jobs:
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/keystore.jks
           BT=$ANDROID_HOME/build-tools/34.0.0
           $BT/zipalign -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk app-release-aligned.apk
-          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --ks-key-alias ${{ secrets.KEY_ALIAS }} --out zashishchenny-dostup-1.0.7.apk app-release-aligned.apk
-          $BT/apksigner verify --print-certs zashishchenny-dostup-1.0.7.apk
+          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --ks-key-alias ${{ secrets.KEY_ALIAS }} --out zashishchenny-dostup-1.0.8.apk app-release-aligned.apk
+          $BT/apksigner verify --print-certs zashishchenny-dostup-1.0.8.apk
       - name: Publish APK release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload v1.0.7 zashishchenny-dostup-1.0.7.apk --repo "${{ github.repository }}" --clobber || \
-          gh release create v1.0.7 zashishchenny-dostup-1.0.7.apk --repo "${{ github.repository }}" \
-            --title "Защищённый доступ 1.0.7" \
+          gh release upload v1.0.8 zashishchenny-dostup-1.0.8.apk --repo "${{ github.repository }}" --clobber || \
+          gh release create v1.0.8 zashishchenny-dostup-1.0.8.apk --repo "${{ github.repository }}" \
+            --title "Защищённый доступ 1.0.8" \
             --notes "Мульти-маршрутный клиент: балансировщик Xray сам выбирает живой маршрут, исправлены проверка трафика через VPN, URL-кодирование токена и устойчивость запуска." \

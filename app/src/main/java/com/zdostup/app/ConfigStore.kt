@@ -30,13 +30,24 @@ object ConfigStore {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_DEV, "") ?: ""
 
     private fun get(ctx: Context, url: String): JSONObject? {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.connectTimeout = 15000
-        conn.readTimeout = 20000
-        conn.setRequestProperty("Accept", "application/json")
-        conn.connect()
-        if (conn.responseCode != 200) return null
-        return JSONObject(conn.inputStream.bufferedReader().readText())
+        // Мобильная сеть и LTE-соты иногда отдают таймаут на первом запросе:
+        // делаем две попытки с паузой, чтобы не выглядеть как «сервер недоступен».
+        var lastError: Exception? = null
+        repeat(2) { attempt ->
+            try {
+                val conn = URL(url).openConnection() as HttpURLConnection
+                conn.connectTimeout = 30000
+                conn.readTimeout = 60000
+                conn.setRequestProperty("Accept", "application/json")
+                conn.connect()
+                if (conn.responseCode != 200) return null
+                return JSONObject(conn.inputStream.bufferedReader().readText())
+            } catch (e: Exception) {
+                lastError = e
+                if (attempt == 0) Thread.sleep(1500)
+            }
+        }
+        throw lastError ?: java.io.IOException("timeout")
     }
 
     private fun installId(ctx: Context): String {
@@ -68,7 +79,7 @@ object ConfigStore {
                 saveDevice(ctx, tok); saveConfig(ctx, first)
                 return null
             } catch (e: Exception) {
-                return "Нет связи с сервером: " + (e.message ?: "")
+                return friendly(e)
             }
         }
         return try {
@@ -81,6 +92,17 @@ object ConfigStore {
         } catch (e: Exception) {
             "Нет связи с сервером: " + (e.message ?: "")
         }
+    }
+
+    private fun friendly(e: Exception): String {
+        val m = (e.message ?: "").lowercase()
+        val detail = when {
+            m.contains("timeout") -> "сервер не ответил вовремя"
+            m.contains("unknownhost") -> "не удалось определить адрес сервера"
+            m.contains("ssl") || m.contains("certificate") -> "ошибка защищённого соединения"
+            else -> m.ifBlank { "соединение прервано" }
+        }
+        return "Нет связи с сервером: " + detail + ". Проверьте интернет и попробуйте ещё раз."
     }
 
     fun load(ctx: Context): JSONObject? {
