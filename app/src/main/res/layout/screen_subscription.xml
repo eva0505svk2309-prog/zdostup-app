@@ -74,6 +74,49 @@
         android:textStyle="bold"/>
 
     <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Промокод"
+        android:textColor="@color/text_dim"
+        android:textSize="13sp"
+        android:layout_marginTop="24dp"/>
+
+    <EditText
+        android:id="@+id/promo_code"
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_card"
+        android:hint="Введите промокод"
+        android:inputType="textCapCharacters"
+        android:maxLength="16"
+        android:textColor="@color/text_main"
+        android:textColorHint="@color/text_dim"
+        android:paddingLeft="16dp"
+        android:paddingRight="16dp"
+        android:textSize="16sp"/>
+
+    <TextView
+        android:id="@+id/promo_btn"
+        android:layout_width="match_parent"
+        android:layout_height="54dp"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/bg_button_ghost"
+        android:gravity="center"
+        android:text="Активировать промокод"
+        android:textColor="@color/text_main"
+        android:textSize="16sp"/>
+
+    <TextView
+        android:id="@+id/promo_note"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:textColor="@color/text_dim"
+        android:textSize="12sp"
+        android:visibility="gone"/>
+
+    <TextView
         android:id="@+id/history_btn"
         android:layout_width="match_parent"
         android:layout_height="54dp"
