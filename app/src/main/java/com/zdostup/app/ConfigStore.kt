@@ -66,8 +66,9 @@ object ConfigStore {
             .putString(KEY, cfg.toString()).putString(KEY_META, obj.toString()).apply()
     }
 
-    /** Обновляет конфиг; при первом запуске получает временный маршрут напрямую. */
-    fun fetchAndSave(ctx: Context): String? {
+    /** Обновляет конфиг; при первом запуске получает временный маршрут напрямую.
+     *  route — имя конкретного маршрута, если клиент перебирает их по очереди. */
+    fun fetchAndSave(ctx: Context, route: String? = null): String? {
         var tok = device(ctx)
         if (tok.isEmpty()) {
             try {
@@ -84,7 +85,9 @@ object ConfigStore {
         }
         return try {
             val enc = URLEncoder.encode(tok, "UTF-8")
-            val obj = get(ctx, "$apiBase/api/client-config?device=$enc")
+            val routeParam = if (route.isNullOrEmpty()) "" else
+                "&route=" + URLEncoder.encode(route, "UTF-8")
+            val obj = get(ctx, "$apiBase/api/client-config?device=$enc$routeParam")
                 ?: return "Сервер недоступен"
             if (!obj.optBoolean("ok", false)) return obj.optString("error", "Ошибка сервера")
             saveConfig(ctx, obj)
@@ -108,6 +111,12 @@ object ConfigStore {
     fun load(ctx: Context): JSONObject? {
         val s = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return null
         return try { JSONObject(s) } catch (e: Exception) { null }
+    }
+
+    /** Список маршрутов, которые сервер отдаёт для перебора. */
+    fun routes(ctx: Context): List<String> {
+        val arr = meta(ctx).optJSONArray("routes") ?: return emptyList()
+        return (0 until arr.length()).map { arr.getString(it) }
     }
 
     fun meta(ctx: Context): JSONObject {

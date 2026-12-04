@@ -47,33 +47,66 @@ class VpnService : android.net.VpnService() {
         } catch (t: Throwable) { shutdown(t.message ?: "Ошибка VPN-туннеля"); return START_NOT_STICKY }
 
         worker = Thread({
+            // Колбэк создаётся до try: он нужен и при переподключении.
+            val callback = object : CoreCallbackHandler {
+                override fun startup(): Long = 0L
+                override fun shutdown(): Long = 0L
+                override fun onEmitStatus(code: Long, message: String?): Long { if (!message.isNullOrBlank()) Log.i("ZD-Xray", "[$code] $message"); return 0L }
+            }
             try {
                 Libv2ray.initCoreEnv(filesDir.absolutePath, "")
-                val callback = object : CoreCallbackHandler {
-                    override fun startup(): Long = 0L
-                    override fun shutdown(): Long = 0L
-                    override fun onEmitStatus(code: Long, message: String?): Long { if (!message.isNullOrBlank()) Log.i("ZD-Xray", "[$code] $message"); return 0L }
-                }
                 core = Libv2ray.newCoreController(callback)
                 // libv2ray reads the Android TUN directly; keep the owning PFD open until stop.
                 core!!.startLoop(cfg, tun!!.fd)
                 if (!core!!.isRunning) throw IllegalStateException("VPN-ядро не запустилось")
                 // Core startup is not connectivity. Verify real HTTPS through the established VPN.
                 var ok = false; var last: Throwable? = null
-                repeat(4) {
+                repeat(6) {
                     if (stopping.get()) return@Thread
                     try {
                         val c = URL("https://www.gstatic.com/generate_204").openConnection() as HttpURLConnection
-                        c.connectTimeout = 5000; c.readTimeout = 5000; c.instanceFollowRedirects = false; c.connect()
+                        c.connectTimeout = 6000; c.readTimeout = 6000; c.instanceFollowRedirects = false; c.connect()
                         ok = c.responseCode in 200..399; c.disconnect()
                         if (ok) return@repeat
                     } catch (t: Throwable) { last = t }
-                    Thread.sleep(1000)
+                    Thread.sleep(1200)
                 }
                 if (!ok) throw IllegalStateException("VPN включён, но интернет через сервер не проходит" + (last?.message?.let { ": $it" } ?: ""))
                 VpnServiceHolder.set(VpnServiceHolder.State.Connected(server))
                 (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, notification("Подключено: $server"))
-            } catch (t: Throwable) { shutdown(t.message ?: t.javaClass.simpleName) }
+            } catch (t: Throwable) {
+                if (stopping.get()) { shutdown(null); return@Thread }
+                val msg = t.message ?: t.javaClass.simpleName
+                Log.w("ZD-Xray", "connect failed: $msg — reconnecting")
+                // Автореконнект: сеть отвалилась или маршрут не отвечает.
+                // Перезапускаем ядро на том же конфиге несколько раз подряд.
+                var attempt = 0
+                while (!stopping.get() && attempt < 3) {
+                    attempt++
+                    try {
+                        Thread.sleep(3000 * attempt)
+                        runCatching { core?.stopLoop() }; core = null
+                        runCatching { tun?.close() }; tun = null
+                        tun = Builder().setSession("Защищённый доступ").setMtu(1280)
+                            .addAddress("10.10.0.2", 30).addRoute("0.0.0.0", 0)
+                            .addAddress("fd00:1:fd00:1::2", 126).addRoute("::", 0)
+                            .addDnsServer("1.1.1.1").addDnsServer("2606:4700:4700::1111")
+                            .addDisallowedApplication(packageName)
+                            .establish()
+                        if (tun == null) { Thread.sleep(3000); continue }
+                        val c2 = Libv2ray.newCoreController(callback)
+                        core = c2
+                        c2.startLoop(cfg, tun!!.fd)
+                        if (c2.isRunning) {
+                            VpnServiceHolder.set(VpnServiceHolder.State.Connected(server))
+                            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
+                                .notify(NOTIF_ID, notification("Подключено: $server"))
+                            return@Thread
+                        }
+                    } catch (t2: Throwable) { Log.w("ZD-Xray", "reconnect attempt $attempt failed: ${t2.message}") }
+                }
+                shutdown(msg)
+            }
         }, "zd-xray")
         worker!!.start(); return START_STICKY
     }

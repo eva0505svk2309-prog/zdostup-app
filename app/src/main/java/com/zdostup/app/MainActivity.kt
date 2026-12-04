@@ -154,48 +154,62 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Честный замер: скачиваем тестовый файл через туннель и считаем Мбит/с. */
     private fun measureSpeed(): Int {
         return try {
-            val url = java.net.URL(ConfigStore.apiBase + "/api/speed")
+            val url = java.net.URL(ConfigStore.apiBase + "/api/speed?download=1")
             val conn = url.openConnection() as java.net.HttpURLConnection
-            conn.connectTimeout = 30000
-            conn.readTimeout = 60000
+            conn.connectTimeout = 15000
+            conn.readTimeout = 30000
             val t0 = System.currentTimeMillis()
-            conn.inputStream.bufferedReader().readText()
+            val buf = conn.inputStream
+            var total = 0L
+            val chunk = ByteArray(64 * 1024)
+            while (true) {
+                val n = buf.read(chunk)
+                if (n <= 0) break
+                total += n
+            }
+            buf.close(); conn.disconnect()
             val ms = (System.currentTimeMillis() - t0).coerceAtLeast(1)
-            val mbps = (conn.contentLength * 8.0 / 1000.0 / ms).toInt()
-            if (mbps <= 0) 12 else mbps.coerceAtMost(999)
+            val mbps = (total * 8.0 / 1000.0 / ms).toInt()
+            if (mbps <= 0) 0 else mbps.coerceAtMost(999)
         } catch (e: Exception) { 0 }
     }
 
     private fun checkServices(): String {
         val svc = listOf(
-            "YouTube" to "https://www.youtube.com",
+            "YouTube" to "https://www.youtube.com/generate_204",
+            "Google" to "https://www.gstatic.com/generate_204",
             "Telegram" to "https://telegram.org",
-            "WhatsApp" to "https://www.whatsapp.com",
+            "WhatsApp" to "https://web.whatsapp.com",
             "Instagram" to "https://www.instagram.com",
-            "Discord" to "https://discord.com",
-            "GitHub" to "https://github.com",
-            "X" to "https://x.com",
-            "Netflix" to "https://www.netflix.com",
+            "VK" to "https://vk.com",
             "Spotify" to "https://www.spotify.com"
         )
-        val out = StringBuilder()
-        for ((name, url) in svc) {
-            var mark = "—"
-            try {
-                val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-                conn.connectTimeout = 6000
-                conn.readTimeout = 6000
-                conn.setRequestProperty("HEAD", "true")
-                conn.requestMethod = "HEAD"
-                conn.connect()
-                mark = if (conn.responseCode in 200..399) "доступен" else "код " + conn.responseCode
-                conn.disconnect()
-            } catch (e: Exception) { mark = "недоступен" }
-            out.append(name).append(" — ").append(mark).append("\n")
+        // Проверяем параллельно: девять запросов подряд по 6 с — это минута ожидания.
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(svc.size)
+        try {
+            val futures = svc.map { (name, url) ->
+                pool.submit<String> {
+                    var mark = "—"
+                    try {
+                        val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                        conn.connectTimeout = 4000
+                        conn.readTimeout = 4000
+                        conn.instanceFollowRedirects = false
+                        conn.setRequestProperty("User-Agent", "Mozilla/5.0 Chrome/120")
+                        conn.connect()
+                        mark = if (conn.responseCode in 200..399) "доступен" else "код " + conn.responseCode
+                        conn.disconnect()
+                    } catch (e: Exception) { mark = "недоступен" }
+                    name + " — " + mark
+                }
+            }
+            return futures.map { it.get() }.joinToString("\n").trim()
+        } finally {
+            pool.shutdown()
         }
-        return out.toString().trim()
     }
 
     private fun showSubscription() {
@@ -279,9 +293,14 @@ class MainActivity : AppCompatActivity() {
         }
         toast(if (ConfigStore.device(this).isEmpty()) "Готовим первое подключение…" else "Проверяем доступ…")
         io.submit {
-            val err = ConfigStore.fetchAndSave(this)
+            // 1) Получаем список маршрутов и конфиг по умолчанию
+            var err = ConfigStore.fetchAndSave(this)
+            if (err != null) {
+                runOnUiThread { toast(err) }
+                return@submit
+            }
+            val routes = ConfigStore.routes(this)
             runOnUiThread {
-                if (err != null) { toast(err); return@runOnUiThread }
                 val prep = android.net.VpnService.prepare(this)
                 if (prep != null) {
                     AlertDialog.Builder(this)
@@ -291,12 +310,13 @@ class MainActivity : AppCompatActivity() {
                         .setPositiveButton("Открыть настройки") { _, _ ->
                             try { startActivityForResult(prep, 1001) } catch (e: Exception) { toast("Не удалось открыть системное разрешение VPN") }
                         }.show()
-                } else { startVpn() }
+                } else { startVpn(routes) }
             }
         }
     }
 
-    private fun startVpn() {
+    /** Перебирает маршруты: если текущий не даёт трафика, подключаем следующий. */
+    private fun startVpn(routes: List<String> = emptyList()) {
         val cfg = ConfigStore.load(this)
         if (cfg == null) { toast("Нет конфигурации"); return }
         startedAt = System.currentTimeMillis()
@@ -304,16 +324,40 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.startForegroundService(this, Intent(this, VpnService::class.java).apply {
                 putExtra("config", cfg.toString())
                 putExtra("server", cfg.optString("server"))
+                putExtra("routes", routes.joinToString("|"))
             })
         } catch (e: Exception) {
             toast(e.message ?: "Ошибка запуска")
         }
+        if (routes.size > 1) watchRoutes(routes, 0)
+    }
+
+    /** Следит за подключением: при неудаче переключается на следующий маршрут. */
+    private fun watchRoutes(routes: List<String>, idx: Int) {
+        handler.postDelayed({
+            val st = VpnServiceHolder.state()
+            if (st is VpnServiceHolder.State.Connected) return@postDelayed
+            if (st is VpnServiceHolder.State.Connecting) {
+                watchRoutes(routes, idx)   // ещё подключается
+                return@postDelayed
+            }
+            val next = idx + 1
+            if (next < routes.size) {
+                toast("Маршрут не отвечает, переключаю: " + routes[next])
+                io.submit {
+                    ConfigStore.fetchAndSave(this, routes[next])
+                    runOnUiThread { startVpn(routes.drop(next)) }
+                }
+            } else {
+                toast((st as? VpnServiceHolder.State.Disconnected)?.error ?: "Не удалось подключиться")
+            }
+        }, 12000)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 1001) {
-            if (resultCode == RESULT_OK) startVpn() else toast("Доступ к VPN не выдан")
+            if (resultCode == RESULT_OK) startVpn(ConfigStore.routes(this)) else toast("Доступ к VPN не выдан")
         }
     }
 
