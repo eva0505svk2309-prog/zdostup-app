@@ -11,7 +11,7 @@ import java.net.URLEncoder
  * Токен устройства приходит по ссылке из бота.
  */
 object ConfigStore {
-    private const val PREFS = "zd_cfg"
+    private const val PREFS = "zd_cfg_next"
     private const val KEY = "config"
     private const val KEY_DEV = "device"
     private const val KEY_META = "meta"

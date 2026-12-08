@@ -5,7 +5,7 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
-  <application android:allowBackup="true" android:label="Защищённый доступ"
+  <application android:allowBackup="true" android:label="Защищённый доступ Next"
       android:theme="@style/Theme.ZD">
     <activity android:name=".MainActivity" android:exported="true"
         android:screenOrientation="portrait" android:launchMode="singleTask">
@@ -17,7 +17,7 @@
         <action android:name="android.intent.action.VIEW"/>
         <category android:name="android.intent.category.DEFAULT"/>
         <category android:name="android.intent.category.BROWSABLE"/>
-        <data android:scheme="zdostup" android:host="connect"/>
+        <data android:scheme="zdostupnext" android:host="connect"/>
       </intent-filter>
     </activity>
     <service android:name=".VpnService" android:exported="false"
