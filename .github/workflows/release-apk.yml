@@ -37,13 +37,13 @@ jobs:
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/keystore.jks
           BT=$ANDROID_HOME/build-tools/34.0.0
           $BT/zipalign -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk app-release-aligned.apk
-          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --ks-key-alias ${{ secrets.KEY_ALIAS }} --out zashishchenny-dostup-next-1.0.11.apk app-release-aligned.apk
-          $BT/apksigner verify --print-certs zashishchenny-dostup-next-1.0.11.apk
+          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --ks-key-alias ${{ secrets.KEY_ALIAS }} --out zashishchenny-dostup-next-1.0.12.apk app-release-aligned.apk
+          $BT/apksigner verify --print-certs zashishchenny-dostup-next-1.0.12.apk
       - name: Publish APK release (Next)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload next-v1.0.11 zashishchenny-dostup-next-1.0.11.apk --repo "${{ github.repository }}" --clobber || \
-          gh release create next-v1.0.11 zashishchenny-dostup-next-1.0.11.apk --repo "${{ github.repository }}" \
-            --title "Защищённый доступ Next 1.0.11" \
-            --notes "Рабочая сборка: ставится рядом с основным клиентом, основной не затрагивается." \
+          gh release upload next-v1.0.12 zashishchenny-dostup-next-1.0.12.apk --repo "${{ github.repository }}" --clobber || \
+          gh release create next-v1.0.12 zashishchenny-dostup-next-1.0.12.apk --repo "${{ github.repository }}" \
+            --title "Защищённый доступ Next 1.0.12" \
+            --notes "Рабочая сборка: ставится рядом с основным клиентом, основной не затрагивается.\n\n1.0.12: честный замер скорости в утилитах — тест 1 МБ → 8 МБ, прогрев соединения (512 КБ) вынесен из отсчёта, добавлен замер задержки до сервера." \
