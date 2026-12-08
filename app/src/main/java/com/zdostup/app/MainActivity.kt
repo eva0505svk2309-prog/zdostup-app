@@ -137,10 +137,12 @@ class MainActivity : AppCompatActivity() {
             txt.text = "Измеряем…"
             bar.progress = 0
             io.submit {
+                val ping = measurePing()
                 val mbps = measureSpeed()
                 runOnUiThread {
                     bar.progress = 100
-                    txt.text = "Скорость: " + mbps + " Мбит/с"
+                    txt.text = "Скорость: " + mbps + " Мбит/с" +
+                        (if (ping > 0) "\nЗадержка: " + ping + " мс" else "")
                     btn.isEnabled = true
                 }
             }
@@ -155,27 +157,64 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Честный замер: скачиваем тестовый файл через туннель и считаем Мбит/с. */
+    /** Честный замер скорости через туннель.
+     *
+     * Раньше качался всего 1 МБ и в замер попадали TLS-рукопожатие и разогрев
+     * соединения — из-за этого клиент показывал ~3 Мбит/с при реальных ~30.
+     * Теперь: 8 МБ, отсчёт начинается после рукопожатия и первых 512 КБ
+     * (разогрев), плюс отдельно замеряется задержка до сервера.
+     */
     private fun measureSpeed(): Int {
         return try {
-            val url = java.net.URL(ConfigStore.apiBase + "/api/speed?download=1")
+            val url = java.net.URL(ConfigStore.apiBase + "/api/speed?download=1&size=8388608")
             val conn = url.openConnection() as java.net.HttpURLConnection
             conn.connectTimeout = 15000
-            conn.readTimeout = 30000
-            val t0 = System.currentTimeMillis()
+            conn.readTimeout = 60000
+            conn.connect()
             val buf = conn.inputStream
-            var total = 0L
             val chunk = ByteArray(64 * 1024)
+            var total = 0L
+            var measured = 0L
+            var t0 = 0L
+            val warmup = 512L * 1024
             while (true) {
                 val n = buf.read(chunk)
                 if (n <= 0) break
                 total += n
+                if (t0 == 0L) {
+                    // Первые 512 КБ — прогрев, их в счёт не берём.
+                    if (total >= warmup) t0 = System.currentTimeMillis()
+                } else {
+                    measured += n
+                }
             }
             buf.close(); conn.disconnect()
+            if (t0 == 0L || measured <= 0) return 0
             val ms = (System.currentTimeMillis() - t0).coerceAtLeast(1)
-            val mbps = (total * 8.0 / 1000.0 / ms).toInt()
+            val mbps = (measured * 8.0 / 1000.0 / ms).toInt()
             if (mbps <= 0) 0 else mbps.coerceAtMost(999)
         } catch (e: Exception) { 0 }
+    }
+
+    /** Задержка до сервера в миллисекундах (3 замера, берём лучший). */
+    private fun measurePing(): Long {
+        var best = Long.MAX_VALUE
+        repeat(3) {
+            val t0 = System.currentTimeMillis()
+            try {
+                val conn = java.net.URL(ConfigStore.apiBase + "/health").openConnection()
+                        as java.net.HttpURLConnection
+                conn.connectTimeout = 8000
+                conn.readTimeout = 8000
+                conn.connect()
+                conn.inputStream.use { it.read() }
+                conn.disconnect()
+                val d = System.currentTimeMillis() - t0
+                if (d in 1..5000 && d < best) best = d
+            } catch (e: Exception) { }
+            try { Thread.sleep(150) } catch (e: Exception) { }
+        }
+        return if (best == Long.MAX_VALUE) 0 else best
     }
 
     private fun checkServices(): String {
