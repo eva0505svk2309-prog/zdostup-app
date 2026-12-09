@@ -62,7 +62,7 @@ class VpnService : android.net.VpnService() {
                 // Core startup is not connectivity. Verify real HTTPS through the established VPN.
                 var ok = false; var last: Throwable? = null
                 repeat(6) {
-                    if (stopping.get()) return@Thread
+                    if (stopping.get()) return@repeat
                     try {
                         val c = URL("https://www.gstatic.com/generate_204").openConnection() as HttpURLConnection
                         c.connectTimeout = 6000; c.readTimeout = 6000; c.instanceFollowRedirects = false; c.connect()
@@ -81,10 +81,17 @@ class VpnService : android.net.VpnService() {
                 // Автореконнект: сеть отвалилась или маршрут не отвечает.
                 // Перезапускаем ядро на том же конфиге несколько раз подряд.
                 var attempt = 0
+                var fresh: String? = null
                 while (!stopping.get() && attempt < 3) {
                     attempt++
                     try {
                         Thread.sleep(3000L * attempt)
+                        // Старый конфиг мог устареть: клиента снесли на ноде или сменился маршрут.
+                        // Забираем свежий конфиг у сервера, иначе реконнект бьётся в тот же UUID.
+                        try {
+                            val err = ConfigStore.fetchAndSave(applicationContext, null)
+                            if (err == null) fresh = ConfigStore.load(applicationContext)?.toString()
+                        } catch (e: Throwable) { Log.w("ZD-Xray", "config refresh failed: ${e.message}") }
                         runCatching { core?.stopLoop() }; core = null
                         runCatching { tun?.close() }; tun = null
                         tun = Builder().setSession("Защищённый доступ").setMtu(1280)
@@ -96,7 +103,8 @@ class VpnService : android.net.VpnService() {
                         if (tun == null) { Thread.sleep(3000); continue }
                         val c2 = Libv2ray.newCoreController(callback)
                         core = c2
-                        c2.startLoop(cfg, tun!!.fd)
+                        val cfgToUse = fresh ?: cfg
+                        c2.startLoop(cfgToUse, tun!!.fd)
                         if (c2.isRunning) {
                             VpnServiceHolder.set(VpnServiceHolder.State.Connected(server))
                             (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
