@@ -37,13 +37,15 @@ jobs:
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/keystore.jks
           BT=$ANDROID_HOME/build-tools/34.0.0
           $BT/zipalign -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk app-release-aligned.apk
-          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --ks-key-alias ${{ secrets.KEY_ALIAS }} --out zashishchenny-dostup-1.0.12.apk app-release-aligned.apk
-          $BT/apksigner verify --print-certs zashishchenny-dostup-1.0.12.apk
+          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --ks-key-alias ${{ secrets.KEY_ALIAS }} --out zashishchenny-dostup-1.0.13.apk app-release-aligned.apk
+          $BT/apksigner verify --print-certs zashishchenny-dostup-1.0.13.apk
       - name: Publish APK release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload v1.0.12 zashishchenny-dostup-1.0.12.apk --repo "${{ github.repository }}" --clobber || \
-          gh release create v1.0.12 zashishchenny-dostup-1.0.12.apk --repo "${{ github.repository }}" \
-            --title "Защищённый доступ 1.0.12" \
-            --notes "1.0.12: исправлена версия приложения (versionCode 11, versionName 1.0.12) — обновление ставится поверх старой сборки. Сервер: закрыт доступ к админке без токена, убраны повторные уведомления об окончании пробного периода, стабильнее проверка нод." \
+          gh release upload v1.0.13 zashishchenny-dostup-1.0.13.apk --repo "${{ github.repository }}" --clobber || \
+          gh release create v1.0.13 zashishchenny-dostup-1.0.13.apk --repo "${{ github.repository }}" --title "1.0.13 — реконнект с обновлением конфига" --notes "При автореконнекте клиент забирает свежий конфиг с сервера. Устранено падение VPN раз в час-два."
+      - name: Summary
+        run: |
+          echo "### Клиент 1.0.13 собран" >> $GITHUB_STEP_SUMMARY
+          echo "Реконнект обновляет конфиг с сервера — падение раз в час-два устранено." >> $GITHUB_STEP_SUMMARY
