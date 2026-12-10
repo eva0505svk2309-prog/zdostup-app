@@ -147,6 +147,10 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        val splitInfo = v.findViewById<TextView>(R.id.split_info)
+        splitInfo.text = SplitTunnel.summary(this)
+        v.findViewById<TextView>(R.id.split_btn).setOnClickListener { showSplitApps(splitInfo) }
+        v.findViewById<TextView>(R.id.split_mode_btn).setOnClickListener { showSplitMode(splitInfo) }
         val list = v.findViewById<TextView>(R.id.services_list)
         v.findViewById<TextView>(R.id.check_btn).setOnClickListener {
             list.text = "Проверяем…"
@@ -155,6 +159,50 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread { list.text = res }
             }
         }
+    }
+
+    private fun showSplitMode(info: TextView) {
+        val modes = arrayOf("Всё через VPN, кроме выбранных", "Через VPN только выбранные")
+        val cur = if (SplitTunnel.mode(this) == SplitTunnel.MODE_INCLUDE) 1 else 0
+        AlertDialog.Builder(this).setTitle("Режим обхода")
+            .setSingleChoiceItems(modes, cur) { d, w ->
+                SplitTunnel.setMode(this, if (w == 1) SplitTunnel.MODE_INCLUDE else SplitTunnel.MODE_EXCLUDE)
+                info.text = SplitTunnel.summary(this); d.dismiss(); applySplitNow()
+            }.setNegativeButton("Закрыть", null).show()
+    }
+
+    private fun showSplitApps(info: TextView) {
+        toast("Загружаем список приложений…")
+        io.submit {
+            val apps = SplitTunnel.installed(this)
+            val sel = SplitTunnel.selected(this).toMutableSet()
+            runOnUiThread {
+                if (apps.isEmpty()) { toast("Не удалось получить список приложений"); return@runOnUiThread }
+                val labels = apps.map { (if (SplitTunnel.RU_PRESET.containsKey(it.pkg)) "🇷🇺 " else "") + it.label }.toTypedArray()
+                val checked = apps.map { sel.contains(it.pkg) }.toBooleanArray()
+                val title = if (SplitTunnel.mode(this) == SplitTunnel.MODE_INCLUDE) "Через VPN пойдут отмеченные" else "Мимо VPN пойдут отмеченные"
+                AlertDialog.Builder(this).setTitle(title)
+                    .setMultiChoiceItems(labels, checked) { _, w, on -> if (on) sel.add(apps[w].pkg) else sel.remove(apps[w].pkg) }
+                    .setNeutralButton("🇷🇺 Все российские") { _, _ ->
+                        sel.addAll(SplitTunnel.RU_PRESET.keys); SplitTunnel.setSelected(this, sel)
+                        info.text = SplitTunnel.summary(this); applySplitNow()
+                    }
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton("Сохранить") { _, _ ->
+                        SplitTunnel.setSelected(this, sel); info.text = SplitTunnel.summary(this); applySplitNow()
+                    }.show()
+            }
+        }
+    }
+
+    /** Список приложений применяется при создании туннеля: если VPN включён — переподключаемся. */
+    private fun applySplitNow() {
+        val st = VpnServiceHolder.state()
+        if (st is VpnServiceHolder.State.Connected || st is VpnServiceHolder.State.Connecting) {
+            toast("Применяем: переподключаем VPN…")
+            ContextCompat.startForegroundService(this, Intent(this, VpnService::class.java).setAction(VpnService.ACTION_STOP))
+            handler.postDelayed({ startVpn(ConfigStore.routes(this)) }, 1500)
+        } else toast("Сохранено. Применится при подключении")
     }
 
     /** Честный замер скорости через туннель.
