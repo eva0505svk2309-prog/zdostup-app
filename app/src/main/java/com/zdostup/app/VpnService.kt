@@ -37,11 +37,11 @@ class VpnService : android.net.VpnService() {
         stopping.set(false); VpnServiceHolder.set(VpnServiceHolder.State.Connecting)
         try {
             // Exclude this package so Xray outbound sockets do not loop back into the VPN.
-            tun = Builder().setSession("Защищённый доступ").setMtu(1280)
+            tun = SplitTunnel.apply(this@VpnService, Builder().setSession("Защищённый доступ").setMtu(1280)
                 .addAddress("10.10.0.2", 30).addRoute("0.0.0.0", 0)
                 .addAddress("fd00:1:fd00:1::2", 126).addRoute("::", 0)
                 .addDnsServer("1.1.1.1").addDnsServer("2606:4700:4700::1111")
-                .addDisallowedApplication(packageName)
+                )
                 .establish()
             if (tun == null) { shutdown("Не удалось создать VPN-туннель"); return START_NOT_STICKY }
         } catch (t: Throwable) { shutdown(t.message ?: "Ошибка VPN-туннеля"); return START_NOT_STICKY }
@@ -94,11 +94,11 @@ class VpnService : android.net.VpnService() {
                         } catch (e: Throwable) { Log.w("ZD-Xray", "config refresh failed: ${e.message}") }
                         runCatching { core?.stopLoop() }; core = null
                         runCatching { tun?.close() }; tun = null
-                        tun = Builder().setSession("Защищённый доступ").setMtu(1280)
+                        tun = SplitTunnel.apply(this@VpnService, Builder().setSession("Защищённый доступ").setMtu(1280)
                             .addAddress("10.10.0.2", 30).addRoute("0.0.0.0", 0)
                             .addAddress("fd00:1:fd00:1::2", 126).addRoute("::", 0)
                             .addDnsServer("1.1.1.1").addDnsServer("2606:4700:4700::1111")
-                            .addDisallowedApplication(packageName)
+                            )
                             .establish()
                         if (tun == null) { Thread.sleep(3000); continue }
                         val c2 = Libv2ray.newCoreController(callback)
