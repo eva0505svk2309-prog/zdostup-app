@@ -1,5 +1,6 @@
 package com.zdostup.app
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -84,9 +85,12 @@ class MainActivity : AppCompatActivity() {
         val ping = v.findViewById<TextView>(R.id.route_ping)
         val until = v.findViewById<TextView>(R.id.sub_until)
 
-        route.text = meta.optString("server", "—").ifEmpty { "—" }
+        val selected = ConfigStore.selectedRoute(this)
+        route.text = selected ?: meta.optString("server", "—").ifEmpty { "—" }
         val ms = meta.optInt("ping", 0)
         ping.text = if (ms > 0) ms.toString() + " мс" else "—"
+        // Тап по карточке маршрута открывает ручной выбор сервера.
+        v.findViewById<View>(R.id.route_card)?.setOnClickListener { showServerPicker() }
         val days = meta.optInt("days", 0)
         until.text = if (days > 0) "ещё " + days + " дн." else "—"
 
@@ -137,12 +141,10 @@ class MainActivity : AppCompatActivity() {
             txt.text = "Измеряем…"
             bar.progress = 0
             io.submit {
-                val ping = measurePing()
                 val mbps = measureSpeed()
                 runOnUiThread {
                     bar.progress = 100
-                    txt.text = "Скорость: " + mbps + " Мбит/с" +
-                        (if (ping > 0) "\nЗадержка: " + ping + " мс" else "")
+                    txt.text = "Скорость: " + mbps + " Мбит/с"
                     btn.isEnabled = true
                 }
             }
@@ -178,12 +180,12 @@ class MainActivity : AppCompatActivity() {
             val sel = SplitTunnel.selected(this).toMutableSet()
             runOnUiThread {
                 if (apps.isEmpty()) { toast("Не удалось получить список приложений"); return@runOnUiThread }
-                val labels = apps.map { (if (SplitTunnel.RU_PRESET.containsKey(it.pkg)) "🇷🇺 " else "") + it.label }.toTypedArray()
+                val labels = apps.map { (if (SplitTunnel.RU_PRESET.containsKey(it.pkg)) "\uD83C\uDDF7\uD83C\uDDFA " else "") + it.label }.toTypedArray()
                 val checked = apps.map { sel.contains(it.pkg) }.toBooleanArray()
                 val title = if (SplitTunnel.mode(this) == SplitTunnel.MODE_INCLUDE) "Через VPN пойдут отмеченные" else "Мимо VPN пойдут отмеченные"
                 AlertDialog.Builder(this).setTitle(title)
                     .setMultiChoiceItems(labels, checked) { _, w, on -> if (on) sel.add(apps[w].pkg) else sel.remove(apps[w].pkg) }
-                    .setNeutralButton("🇷🇺 Все российские") { _, _ ->
+                    .setNeutralButton("Все российские") { _, _ ->
                         sel.addAll(SplitTunnel.RU_PRESET.keys); SplitTunnel.setSelected(this, sel)
                         info.text = SplitTunnel.summary(this); applySplitNow()
                     }
@@ -195,7 +197,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Список приложений применяется при создании туннеля: если VPN включён — переподключаемся. */
     private fun applySplitNow() {
         val st = VpnServiceHolder.state()
         if (st is VpnServiceHolder.State.Connected || st is VpnServiceHolder.State.Connecting) {
@@ -369,11 +370,159 @@ class MainActivity : AppCompatActivity() {
         v.findViewById<TextView>(R.id.prof_plan).text = "Тариф: " + meta.optString("plan", "—")
         v.findViewById<TextView>(R.id.m_support).setOnClickListener { openUri(ConfigStore.botUrl) }
         v.findViewById<TextView>(R.id.m_channel).setOnClickListener { openUri(ConfigStore.channelUrl) }
+        v.findViewById<TextView>(R.id.m_mira).setOnClickListener { openUri(ConfigStore.miraLink) }
         v.findViewById<TextView>(R.id.m_link).setOnClickListener {
             openUri(ConfigStore.apiBase + "/sub/" + meta.optString("uuid", ""))
         }
         v.findViewById<TextView>(R.id.m_agreement).setOnClickListener { openUri(ConfigStore.apiBase + "/terms") }
         v.findViewById<TextView>(R.id.m_logs).setOnClickListener { showDiagnostics() }
+        v.findViewById<TextView>(R.id.m_update).setOnClickListener { checkUpdateManually() }
+    }
+
+
+    // ---------------- ручной выбор сервера ----------------
+
+    /**
+     * Диалог выбора сервера: список маршрутов с задержкой. «Автоматически» —
+     * сервер сам выбирает лучший, конкретный маршрут закрепляется до упора.
+     */
+    private fun showServerPicker() {
+        val routes = ConfigStore.routesInfo(this)
+        if (routes.isEmpty()) {
+            toast("Список серверов недоступен, подключитесь и попробуйте снова")
+            return
+        }
+        val current = ConfigStore.selectedRoute(this)
+        // Индекс 0 — автоматический выбор, дальше конкретные серверы.
+        val labels = ArrayList<String>()
+        labels.add(if (current == null) "✓ Автоматически — сервер выберет лучший"
+                   else "Автоматически — сервер выберет лучший")
+        for (r in routes) {
+            val name = r.optString("name", "—")
+            val typeRu = when (r.optString("type", "")) {
+                "reality" -> "VLESS"; "xhttp" -> "XHTTP"; "mtproto" -> "MTProto"; else -> ""
+            }
+            val msv = r.optInt("ms", 0)
+            val mark = if (msv > 0) "$msv мс" else "нет замера"
+            val flag = if (name == current) "✓ " else ""
+            val typePart = if (typeRu.isNotEmpty()) " · $typeRu" else ""
+            labels.add(flag + name + typePart + " · " + mark)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Выбор сервера")
+            .setSingleChoiceItems(labels.toTypedArray(), -1) { dialog, which ->
+                dialog.dismiss()
+                val picked = if (which == 0) null else routes[which - 1].optString("name")
+                ConfigStore.setSelectedRoute(this, picked)
+                val st = VpnServiceHolder.state()
+                if (st is VpnServiceHolder.State.Connected || st is VpnServiceHolder.State.Connecting) {
+                    ContextCompat.startForegroundService(this,
+                        Intent(this, VpnService::class.java).setAction(VpnService.ACTION_STOP))
+                }
+                toast(if (picked == null) "Сервер выберет маршрут сам" else "Выбран сервер: $picked")
+                handler.postDelayed({
+                    io.submit {
+                        val err = ConfigStore.fetchAndSave(this)
+                        runOnUiThread {
+                            if (err != null) toast(err) else startVpn(ConfigStore.routes(this))
+                        }
+                    }
+                }, 600)
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    // ---------------- обновление клиента ----------------
+
+    /** Ручная проверка обновлений: кнопка «Обновить клиент» в профиле. */
+    private fun requestNotificationPermission() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+            }
+        } catch (e: Exception) { }
+    }
+
+    private fun checkUpdateManually() {
+        toast("Проверяем обновления…")
+        io.execute {
+            val rel = AppUpdater.check(this)
+            runOnUiThread {
+                if (rel == null) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Проверка не удалась")
+                        .setMessage("Не удалось связаться с сервером обновлений. Проверьте интернет и попробуйте ещё раз.")
+                        .setPositiveButton("Закрыть", null).show()
+                    return@runOnUiThread
+                }
+                if (!AppUpdater.isUpdateAvailable(this, rel)) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Обновлений нет")
+                        .setMessage("У вас установлена последняя версия (${AppUpdater.currentVersionName(this)}).")
+                        .setPositiveButton("ОК", null).show()
+                    return@runOnUiThread
+                }
+                showUpdateDialog(rel)
+            }
+        }
+    }
+
+    /** Диалог обновления: скачивание APK с прогрессом и установка. */
+    private fun showUpdateDialog(rel: AppUpdater.Release) {
+        val msg = StringBuilder()
+        msg.append("Доступна версия ").append(rel.versionName).append(".")
+        if (rel.notes.isNotBlank()) msg.append("\n\n").append(rel.notes)
+        msg.append("\n\nОбновление занимает несколько секунд.")
+        AlertDialog.Builder(this)
+            .setTitle("Вышла новая версия")
+            .setMessage(msg.toString())
+            .setPositiveButton("Обновить") { _, _ -> downloadAndInstall(rel) }
+            .setNegativeButton("Позже", null)
+            .show()
+    }
+
+    /** Скачивает APK в фоне и открывает системный установщик. */
+    private fun downloadAndInstall(rel: AppUpdater.Release) {
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Скачиваем обновление")
+            .setMessage("0%")
+            .setCancelable(false)
+            .create()
+        dlg.show()
+        io.execute {
+            val file = AppUpdater.download(this, rel.url) { pct ->
+                runOnUiThread { dlg.setMessage("$pct%") }
+            }
+            runOnUiThread {
+                if (file == null) {
+                    dlg.dismiss()
+                    AlertDialog.Builder(this)
+                        .setTitle("Не удалось скачать")
+                        .setMessage(AppUpdater.lastError.ifBlank { "Ошибка загрузки" })
+                        .setPositiveButton("Закрыть", null).show()
+                    return@runOnUiThread
+                }
+                dlg.dismiss()
+                if (!AppUpdater.install(this, file)) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Не удалось открыть установщик")
+                        .setMessage(AppUpdater.lastError.ifBlank { "Проверьте разрешения на установку из этого приложения" })
+                        .setPositiveButton("Закрыть", null).show()
+                }
+            }
+        }
+    }
+
+    /** Фоновая проверка при запуске: уведомляем, если вышла новая версия. */
+    private fun checkUpdateInBackground() {
+        io.execute {
+            val rel = AppUpdater.check(this)
+            if (rel != null && AppUpdater.isUpdateAvailable(this, rel)) {
+                AppUpdater.notifyUpdate(this, rel.versionName)
+            }
+        }
     }
 
     private fun showDiagnostics() {

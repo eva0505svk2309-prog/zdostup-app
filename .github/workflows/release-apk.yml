@@ -6,6 +6,8 @@ on:
     branches: [main]
     paths:
       - .github/workflows/release-apk.yml
+      - app/src/main/**
+      - app/build.gradle.kts
 
 permissions:
   contents: write
@@ -37,15 +39,15 @@ jobs:
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/keystore.jks
           BT=$ANDROID_HOME/build-tools/34.0.0
           $BT/zipalign -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk app-release-aligned.apk
-          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --ks-key-alias ${{ secrets.KEY_ALIAS }} --out zashishchenny-dostup-1.0.14.apk app-release-aligned.apk
-          $BT/apksigner verify --print-certs zashishchenny-dostup-1.0.14.apk
+          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --ks-key-alias ${{ secrets.KEY_ALIAS }} --out zashishchenny-dostup-1.0.17.apk app-release-aligned.apk
+          $BT/apksigner verify --print-certs zashishchenny-dostup-1.0.17.apk
       - name: Publish APK release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload v1.0.14 zashishchenny-dostup-1.0.14.apk --repo "${{ github.repository }}" --clobber || \
-          gh release create v1.0.14 zashishchenny-dostup-1.0.14.apk --repo "${{ github.repository }}" --title "1.0.14 — обход VPN для приложений" --notes "Раздел Утилиты → Обход VPN для приложений: MAX, VK, банки, Госуслуги работают напрямую. Ручной выбор приложений, два режима."
+          gh release upload v1.0.17 zashishchenny-dostup-1.0.17.apk --repo "${{ github.repository }}" --clobber || \
+          gh release create v1.0.17 zashishchenny-dostup-1.0.17.apk --repo "${{ github.repository }}" --title "1.0.17 — обновление по кнопке, выбор сервера, автопереключение" --notes "Кнопка «Обновить клиент» в профиле: приложение само скачивает и ставит новую версию. Ручной выбор сервера: тап по карточке маршрута. Автопереподключение на резервный маршрут при обрыве. Обход VPN для приложений сохранён."
       - name: Summary
         run: |
-          echo "### Клиент 1.0.14 собран" >> $GITHUB_STEP_SUMMARY
-          echo "Добавлен обход VPN для приложений (split tunneling)." >> $GITHUB_STEP_SUMMARY
+          echo "### Клиент 1.0.17 собран" >> $GITHUB_STEP_SUMMARY
+          echo "Апдейтер, выбор сервера, watchdog, split tunneling." >> $GITHUB_STEP_SUMMARY

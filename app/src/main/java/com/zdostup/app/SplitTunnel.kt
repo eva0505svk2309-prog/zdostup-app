@@ -64,8 +64,16 @@ object SplitTunnel {
     /** Применяет выбор к Builder туннеля. Неустановленные пакеты пропускаются. */
     fun apply(ctx: Context, b: VpnService.Builder): VpnService.Builder {
         val apps = selected(ctx).filter { isInstalled(ctx, it) }
-        if (mode(ctx) == MODE_INCLUDE && apps.isNotEmpty()) {
-            apps.forEach { runCatching { b.addAllowedApplication(it) } }   // наш пакет не в списке — петли нет
+        // Режим «только выбранные»: идём через список исключений, а не через allow-list.
+        // Так наш пакет всегда остаётся вне туннеля — иначе Xray зацикливается сам на себя.
+        if (mode(ctx) == MODE_INCLUDE) {
+            runCatching { b.addDisallowedApplication(ctx.packageName) }
+            val sel = apps.toMutableSet()
+            installed(ctx).forEach { a ->
+                if (!sel.contains(a.pkg) && a.pkg != ctx.packageName) {
+                    runCatching { b.addDisallowedApplication(a.pkg) }
+                }
+            }
         } else {
             runCatching { b.addDisallowedApplication(ctx.packageName) }
             apps.forEach { runCatching { b.addDisallowedApplication(it) } }

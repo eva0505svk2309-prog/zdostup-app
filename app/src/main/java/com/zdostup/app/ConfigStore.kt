@@ -16,11 +16,15 @@ object ConfigStore {
     private const val KEY_DEV = "device"
     private const val KEY_META = "meta"
     private const val KEY_INSTALL = "install_id"
+    private const val KEY_ROUTE = "selected_route"
 
     /** Адрес API: задаётся при сборке. */
     const val apiBase = "https://vpn-bot-production-8de0ead2.up.railway.app"
     const val botUrl = "https://t.me/zashishchenny_dostup_bot"
     const val channelUrl = "https://t.me/zashishchenny_dostup_official"
+
+    /** Партнёрка: ИИ-ассистент Mira. Бонус VPN за переход по ссылке. */
+    const val miraLink = "https://t.me/mira?start=ref_5170284114"
 
     fun saveDevice(ctx: Context, token: String) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_DEV, token).apply()
@@ -85,8 +89,11 @@ object ConfigStore {
         }
         return try {
             val enc = URLEncoder.encode(tok, "UTF-8")
-            val routeParam = if (route.isNullOrEmpty()) "" else
-                "&route=" + URLEncoder.encode(route, "UTF-8")
+            // Ручной выбор имеет приоритет: если пользователь закрепил маршрут,
+            // просим именно его, а не «лучший» по мнению сервера.
+            val wanted = route ?: selectedRoute(ctx)
+            val routeParam = if (wanted.isNullOrEmpty()) "" else
+                "&route=" + URLEncoder.encode(wanted, "UTF-8")
             val obj = get(ctx, "$apiBase/api/client-config?device=$enc$routeParam")
                 ?: return "Сервер недоступен"
             if (!obj.optBoolean("ok", false)) return obj.optString("error", "Ошибка сервера")
@@ -111,6 +118,23 @@ object ConfigStore {
     fun load(ctx: Context): JSONObject? {
         val s = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return null
         return try { JSONObject(s) } catch (e: Exception) { null }
+    }
+
+    /** Выбранный вручную маршрут: пусто — сервер выбирает сам. */
+    fun selectedRoute(ctx: Context): String? {
+        val v = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ROUTE, "") ?: ""
+        return v.ifBlank { null }
+    }
+
+    fun setSelectedRoute(ctx: Context, route: String?) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_ROUTE, route ?: "").apply()
+    }
+
+    /** Маршруты с задержками — для ручного выбора сервера в приложении. */
+    fun routesInfo(ctx: Context): List<JSONObject> {
+        val arr = meta(ctx).optJSONArray("routes_info") ?: return emptyList()
+        return (0 until arr.length()).map { arr.getJSONObject(it) }
     }
 
     /** Список маршрутов, которые сервер отдаёт для перебора. */

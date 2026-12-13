@@ -73,6 +73,13 @@
         android:text="Telegram-канал"/>
 
     <TextView
+        android:id="@+id/m_mira"
+        style="@style/MenuRow"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:text="Mira — ИИ-ассистент (бонус за переход)"/>
+
+    <TextView
         android:id="@+id/m_link"
         style="@style/MenuRow"
         android:layout_width="match_parent"
@@ -85,6 +92,13 @@
         android:layout_width="match_parent"
         android:layout_height="56dp"
         android:text="Пользовательское соглашение"/>
+
+    <TextView
+        android:id="@+id/m_update"
+        style="@style/MenuRow"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:text="Обновить клиент"/>
 
     <TextView
         android:id="@+id/m_logs"
