@@ -39,15 +39,15 @@ jobs:
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/keystore.jks
           BT=$ANDROID_HOME/build-tools/34.0.0
           $BT/zipalign -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk app-release-aligned.apk
-          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --ks-key-alias ${{ secrets.KEY_ALIAS }} --out zashishchenny-dostup-1.0.19.apk app-release-aligned.apk
-          $BT/apksigner verify --print-certs zashishchenny-dostup-1.0.19.apk
+          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --ks-key-alias ${{ secrets.KEY_ALIAS }} --out zashishchenny-dostup-1.0.20.apk app-release-aligned.apk
+          $BT/apksigner verify --print-certs zashishchenny-dostup-1.0.20.apk
       - name: Publish APK release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload v1.0.19 zashishchenny-dostup-1.0.19.apk --repo "${{ github.repository }}" --clobber || \
-          gh release create v1.0.19 zashishchenny-dostup-1.0.19.apk --repo "${{ github.repository }}" --title "1.0.19 — без сбоев" --notes "Убран сбой приложения при подключении. Проверка связи — прямым соединением с сервером. Причина любого сбоя сохраняется в Диагностике."
+          gh release upload v1.0.20 zashishchenny-dostup-1.0.20.apk --repo "${{ github.repository }}" --clobber || \
+          gh release create v1.0.20 zashishchenny-dostup-1.0.20.apk --repo "${{ github.repository }}" --title "1.0.20 — автовосстановление" --notes "Приложение само переподключается после обрыва сети. Проверка живости туннеля — реальный запрос через VPN. Убран дубль ротации маршрутов и зависание на «Подключение…»."
       - name: Summary
         run: |
-          echo "### Клиент 1.0.19 собран" >> $GITHUB_STEP_SUMMARY
-          echo "Апдейтер, выбор сервера, watchdog, split tunneling." >> $GITHUB_STEP_SUMMARY
+          echo "### Клиент 1.0.20 собран" >> $GITHUB_STEP_SUMMARY
+          echo "Автовосстановление, двухслойная проверка туннеля, страховка от зависания." >> $GITHUB_STEP_SUMMARY

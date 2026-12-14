@@ -75,6 +75,11 @@ class MainActivity : AppCompatActivity() {
         updateHome(v)
     }
 
+    override fun onResume() {
+        super.onResume()
+        handler.postDelayed({ rescueStuckConnecting() }, 2000)
+    }
+
     private fun updateHome(v: View) {
         val meta = ConfigStore.meta(this)
         val st = VpnServiceHolder.state()
@@ -594,26 +599,19 @@ class MainActivity : AppCompatActivity() {
         // перезапускал VPN поверх рабочего соединения.
     }
 
-    /** Следит за подключением: при неудаче переключается на следующий маршрут. */
-    private fun watchRoutes(routes: List<String>, idx: Int) {
-        handler.postDelayed({
-            val st = VpnServiceHolder.state()
-            if (st is VpnServiceHolder.State.Connected) return@postDelayed
-            if (st is VpnServiceHolder.State.Connecting) {
-                watchRoutes(routes, idx)   // ещё подключается
-                return@postDelayed
+    /** Страховка: если сервис «завис» в состоянии Connecting — перезапускаем подключение. */
+    private fun rescueStuckConnecting() {
+        val st = VpnServiceHolder.state()
+        if (st !is VpnServiceHolder.State.Connecting) return
+        if (startedAt == 0L || System.currentTimeMillis() - startedAt < 45000L) return
+        io.submit {
+            runCatching { ConfigStore.fetchAndSave(this) }
+            runOnUiThread {
+                if (VpnServiceHolder.state() !is VpnServiceHolder.State.Connecting) return@runOnUiThread
+                startedAt = System.currentTimeMillis()
+                startVpn(ConfigStore.routes(this))
             }
-            val next = idx + 1
-            if (next < routes.size) {
-                toast("Маршрут не отвечает, переключаю: " + routes[next])
-                io.submit {
-                    ConfigStore.fetchAndSave(this, routes[next])
-                    runOnUiThread { startVpn(routes.drop(next)) }
-                }
-            } else {
-                toast((st as? VpnServiceHolder.State.Disconnected)?.error ?: "Не удалось подключиться")
-            }
-        }, 12000)
+        }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

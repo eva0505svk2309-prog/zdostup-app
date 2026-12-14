@@ -37,6 +37,13 @@ class VpnService : android.net.VpnService() {
     private var currentRoute: String = ""
     @Volatile private var sameRestarts = 0
     @Volatile private var lastDelay = 0L
+    /** Поколение watchdog: новый поток инкрементирует счётчик, старый сам засыпает. */
+    @Volatile private var watchdogGen = 0
+    /** Последний удачный конфиг и маршрут — откат, если сервер временно недоступен. */
+    @Volatile private var lastGoodCfg: String? = null
+    @Volatile private var lastGoodRoute: String = ""
+    /** Туннель поднят и через него реально идёт трафик (проверка через сеть VPN). */
+    @Volatile private var tunnelOk = false
 
     private val cm: ConnectivityManager
         get() = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -44,6 +51,20 @@ class VpnService : android.net.VpnService() {
     private val netCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(net: Network) { vpnNetwork = net }
         override fun onLost(net: Network) { if (vpnNetwork === net) vpnNetwork = null }
+    }
+
+    /** Обычная (не-VPN) сеть: если она пропала и вернулась — туннель надо чинить. */
+    private var defaultNetUp = true
+
+    private val defaultNetCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(net: Network) {
+            defaultNetUp = true
+            // Сеть вернулась: если туннель при этом мёртв — перезапускаем.
+            if (!stopping.get() && core?.isRunning == true && !tunnelOk) {
+                runCatching { restartSame(currentRoute) }
+            }
+        }
+        override fun onLost(net: Network) { defaultNetUp = false }
     }
 
     override fun onCreate() {
@@ -66,6 +87,14 @@ class VpnService : android.net.VpnService() {
                 .build()
             cm.registerNetworkCallback(req, netCallback)
         }
+        runCatching {
+            val dreq = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+                .build()
+            cm.registerNetworkCallback(dreq, defaultNetCallback)
+        }
     }
 
     private fun createChannel() {
@@ -82,7 +111,10 @@ class VpnService : android.net.VpnService() {
         if (intent?.action == ACTION_STOP) { shutdown(null); return START_NOT_STICKY }
         startForeground(NOTIF_ID, notification("Подключение…"))
         if (worker?.isAlive == true || core != null) return START_STICKY
-        val cfg = intent?.getStringExtra("config") ?: run { shutdown("Нет конфигурации"); return START_NOT_STICKY }
+        val cfg = intent?.getStringExtra("config")
+            ?: ConfigStore.load(this)?.toString()
+            ?: lastGoodCfg
+            ?: run { shutdown("Нет конфигурации"); return START_NOT_STICKY }
         val server = intent.getStringExtra("server") ?: "server"
         routes = (intent.getStringExtra("routes") ?: "").split("|").filter { it.isNotBlank() }
         currentRoute = server
@@ -121,6 +153,7 @@ class VpnService : android.net.VpnService() {
                     if (sameRestarts < 1) { sameRestarts++; restartSame(server) } else { sameRestarts = 0; rotate(server) }
                     return@Thread
                 }
+                lastGoodCfg = cfg; lastGoodRoute = server
                 VpnServiceHolder.set(VpnServiceHolder.State.Connected(server))
                 Log.i("ZD-Xray", "туннель жив, задержка ${lastDelay} мс")
                 (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
@@ -171,6 +204,8 @@ class VpnService : android.net.VpnService() {
     private fun probeTunnel(): Boolean {
         if (core?.isRunning != true) return false
         if (serverHost.isEmpty()) return true
+        // Слой 1: сервер принимает TCP (сокет защищён protect() — идёт мимо туннеля).
+        var nodeAlive = false
         repeat(2) {
             try {
                 java.net.Socket().use { s ->
@@ -178,18 +213,44 @@ class VpnService : android.net.VpnService() {
                     val t0 = System.currentTimeMillis()
                     s.connect(java.net.InetSocketAddress(serverHost, serverPort), 5000)
                     lastDelay = System.currentTimeMillis() - t0
-                    return true
+                    nodeAlive = true
+                    break
                 }
             } catch (t: Throwable) {
                 Log.w("ZD-Xray", "probe $serverHost:$serverPort: ${t.message}")
             }
         }
+        if (!nodeAlive) return false
+        // Слой 2: через сам туннель должен проходить реальный HTTP-запрос.
+        // Без него «живая нода + мёртвое ядро» считались бы исправными.
+        return probeThroughTunnel()
+    }
+
+    /** HTTP-запрос, привязанный к сети VPN: проверяет туннель, а не интернет устройства. */
+    private fun probeThroughTunnel(): Boolean {
+        val net = vpnNetwork
+        if (net == null) { tunnelOk = false; return false }
+        for (url in PROBE_URLS) {
+            try {
+                val conn = net.openConnection(java.net.URL(url), java.net.Proxy.NO_PROXY) as HttpURLConnection
+                conn.connectTimeout = 6000
+                conn.readTimeout = 8000
+                conn.instanceFollowRedirects = false
+                conn.setRequestProperty("Connection", "close")
+                val code = conn.responseCode
+                conn.disconnect()
+                if (code in 200..399) { tunnelOk = true; return true }
+            } catch (t: Throwable) {
+                Log.w("ZD-Xray", "tunnel probe $url: ${t.message}")
+            }
+        }
+        tunnelOk = false
         return false
     }
 
     /** Ждёт до 30 секунд, пока туннель начнёт отвечать. */
     private fun awaitTunnel(): Boolean {
-        repeat(10) {
+        repeat(4) {
             if (stopping.get()) return false
             if (probeTunnel()) return true
             try { Thread.sleep(3000L) } catch (e: InterruptedException) { return false }
@@ -205,21 +266,25 @@ class VpnService : android.net.VpnService() {
      */
     private fun startWatchdog(server: String) {
         watchdog?.interrupt()
+        val gen = ++watchdogGen
         watchdog = Thread({
             var fails = 0
             while (!stopping.get()) {
-                try { Thread.sleep(30000L) } catch (e: InterruptedException) { return@Thread }
+                if (gen != watchdogGen) return@Thread   // поток заменён новым
+                try { Thread.sleep(20000L) } catch (e: InterruptedException) { return@Thread }
                 if (stopping.get()) return@Thread
+                if (gen != watchdogGen) return@Thread
                 if (VpnServiceHolder.state() !is VpnServiceHolder.State.Connected) continue
                 if (core?.isRunning != true) {
                     Log.w("ZD-Xray", "ядро остановилось, перезапускаю маршрут $server")
-                    try { restartSame(server) } catch (t: Throwable) { saveError("restart: " + (t.message ?: t.javaClass.simpleName)) }
+                    runCatching { restartSame(server) }.onFailure { saveError("restart: " + (it.message ?: it.javaClass.simpleName)) }
                     return@Thread
                 }
                 if (probeTunnel()) { fails = 0; continue }
                 fails++
                 Log.w("ZD-Xray", "туннель не отвечает, попытка $fails")
-                if (fails >= 4) {
+                if (fails >= 2) {
+                    // Две неудачи подряд — восстанавливаемся сами, без участия пользователя.
                     try {
                         if (sameRestarts < 1) { sameRestarts++; restartSame(server) }
                         else { sameRestarts = 0; rotate(server) }
@@ -237,10 +302,27 @@ class VpnService : android.net.VpnService() {
         try {
             runCatching { core?.stopLoop() }; core = null
             runCatching { tun?.close() }; tun = null
+            tunnelOk = false
             VpnServiceHolder.set(VpnServiceHolder.State.Connecting)
-            ConfigStore.fetchAndSave(this, server)
-            val cfg = ConfigStore.load(this)?.toString() ?: return
+            // Свежий конфиг с сервера; если сеть недоступна — откатываемся на последний рабочий.
+            val err = ConfigStore.fetchAndSave(this, server)
+            var cfg = ConfigStore.load(this)?.toString()
+            if (err != null || cfg == null) {
+                Log.w("ZD-Xray", "конфиг не обновился ($err), откат на прошлый рабочий")
+                cfg = lastGoodCfg
+                if (cfg == null) {
+                    saveError("Нет связи с сервером: " + (err ?: "конфиг недоступен"))
+                    VpnServiceHolder.set(VpnServiceHolder.State.Disconnected("Нет связи с сервером"))
+                    return
+                }
+            }
             launch(cfg, server)
+        } catch (t: Throwable) {
+            // Исключение из сети не должно убивать поток: восстанавливаемся на прошлом конфиге.
+            saveError("restart: " + (t.message ?: t.javaClass.simpleName))
+            val cfg = lastGoodCfg
+            if (cfg != null) runCatching { launch(cfg, server) }
+            else VpnServiceHolder.set(VpnServiceHolder.State.Disconnected("Ошибка переподключения"))
         } finally { reconnecting.set(false) }
     }
 
@@ -255,16 +337,23 @@ class VpnService : android.net.VpnService() {
         Log.i("ZD-Xray", "переключаюсь на маршрут $next")
         runCatching { core?.stopLoop() }; core = null
         runCatching { tun?.close() }; tun = null
+        tunnelOk = false
         VpnServiceHolder.set(VpnServiceHolder.State.Connecting)
-        val err = ConfigStore.fetchAndSave(this, next)
-        if (err != null) {
+        val err = try { ConfigStore.fetchAndSave(this, next) } catch (t: Throwable) { (t.message ?: "ошибка сети") }
+        val cfg = ConfigStore.load(this)?.toString()
+        if (err != null || cfg == null) {
             Log.w("ZD-Xray", "не удалось получить конфиг $next: $err")
-            // вернёмся к прежнему маршруту и продолжим
-            val fallback = ConfigStore.load(this)?.toString()
-            if (fallback != null) launch(fallback, server)
+            // возвращаемся на прежний рабочий конфиг и маршрут, VPN остаётся живым
+            val fallback = lastGoodCfg
+            if (fallback != null) {
+                currentRoute = lastGoodRoute.ifBlank { server }
+                launch(fallback, currentRoute)
+            } else {
+                saveError("Нет связи с сервером: " + (err ?: "конфиг недоступен"))
+                VpnServiceHolder.set(VpnServiceHolder.State.Disconnected("Нет связи с сервером"))
+            }
             return
         }
-        val cfg = ConfigStore.load(this)?.toString() ?: return
         currentRoute = next
         sameRestarts = 0
         launch(cfg, next)
