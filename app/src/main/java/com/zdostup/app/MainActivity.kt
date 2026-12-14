@@ -78,6 +78,15 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         handler.postDelayed({ rescueStuckConnecting() }, 2000)
+        // Периодическая страховка, пока приложение на экране.
+        handler.postDelayed(connectingWatcher, 30000L)
+    }
+
+    private val connectingWatcher = object : Runnable {
+        override fun run() {
+            rescueStuckConnecting()
+            handler.postDelayed(this, 30000L)
+        }
     }
 
     private fun updateHome(v: View) {
@@ -534,6 +543,8 @@ class MainActivity : AppCompatActivity() {
         val meta = ConfigStore.meta(this)
         val st = VpnServiceHolder.state()
         val txt = buildString {
+            append("Версия клиента: ").append(AppUpdater.currentVersionName(this@MainActivity))
+                .append(" (").append(AppUpdater.currentVersionCode(this@MainActivity)).append(")\n")
             append("Состояние: ").append(st.javaClass.simpleName).append("\n")
             append("Устройство: ").append(ConfigStore.device(this@MainActivity)).append("\n")
             append("Маршрут: ").append(meta.optString("server", "—")).append("\n")
@@ -612,6 +623,15 @@ class MainActivity : AppCompatActivity() {
                 startVpn(ConfigStore.routes(this))
             }
         }
+        // Страховка: если и через 90 секунд всё ещё «Подключение…» — показываем причину,
+        // чтобы приложение не висело в вечном ожидании.
+        handler.postDelayed({
+            val s = VpnServiceHolder.state()
+            if (s is VpnServiceHolder.State.Connecting) {
+                VpnServiceHolder.set(VpnServiceHolder.State.Disconnected("Подключение не завершилось"))
+                toast("Не удалось подключиться: маршрут не отвечает")
+            }
+        }, 90000L)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
