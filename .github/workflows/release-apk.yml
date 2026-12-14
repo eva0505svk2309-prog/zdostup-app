@@ -39,15 +39,15 @@ jobs:
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/keystore.jks
           BT=$ANDROID_HOME/build-tools/34.0.0
           $BT/zipalign -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk app-release-aligned.apk
-          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --ks-key-alias ${{ secrets.KEY_ALIAS }} --out zashishchenny-dostup-1.0.18.apk app-release-aligned.apk
-          $BT/apksigner verify --print-certs zashishchenny-dostup-1.0.18.apk
+          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --ks-key-alias ${{ secrets.KEY_ALIAS }} --out zashishchenny-dostup-1.0.19.apk app-release-aligned.apk
+          $BT/apksigner verify --print-certs zashishchenny-dostup-1.0.19.apk
       - name: Publish APK release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload v1.0.18 zashishchenny-dostup-1.0.18.apk --repo "${{ github.repository }}" --clobber || \
-          gh release create v1.0.18 zashishchenny-dostup-1.0.18.apk --repo "${{ github.repository }}" --title "1.0.18 — стабильное соединение" --notes "Исправлены обрывы каждые 15–20 секунд: проверка связи идёт через само ядро, сервер больше не меняется без причины. Сначала переподключение на том же сервере, смена — только если он реально не отвечает. Обновление: запрос разрешения на установку."
+          gh release upload v1.0.19 zashishchenny-dostup-1.0.19.apk --repo "${{ github.repository }}" --clobber || \
+          gh release create v1.0.19 zashishchenny-dostup-1.0.19.apk --repo "${{ github.repository }}" --title "1.0.19 — без сбоев" --notes "Убран сбой приложения при подключении. Проверка связи — прямым соединением с сервером. Причина любого сбоя сохраняется в Диагностике."
       - name: Summary
         run: |
-          echo "### Клиент 1.0.18 собран" >> $GITHUB_STEP_SUMMARY
+          echo "### Клиент 1.0.19 собран" >> $GITHUB_STEP_SUMMARY
           echo "Апдейтер, выбор сервера, watchdog, split tunneling." >> $GITHUB_STEP_SUMMARY

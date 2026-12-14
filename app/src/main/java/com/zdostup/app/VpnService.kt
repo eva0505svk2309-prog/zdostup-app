@@ -48,6 +48,16 @@ class VpnService : android.net.VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { th, ex ->
+            runCatching {
+                getSharedPreferences("zd_diag", Context.MODE_PRIVATE).edit()
+                    .putString("last_error", "Сбой (" + th.name + "): " + (ex.javaClass.simpleName) + " " + (ex.message ?: "") +
+                        " @ " + (ex.stackTrace.firstOrNull()?.toString() ?: ""))
+                    .putLong("last_error_at", System.currentTimeMillis()).commit()
+            }
+            prev?.uncaughtException(th, ex)
+        }
         createChannel()
         // Подписываемся на сеть VPN: только по ней можно честно проверить туннель.
         runCatching {
@@ -100,6 +110,7 @@ class VpnService : android.net.VpnService() {
                 tun = t
                 val c = Libv2ray.newCoreController(callback)
                 core = c
+                parseServer(cfg)
                 c.startLoop(cfg, t.fd)
                 if (!c.isRunning) throw IllegalStateException("VPN-ядро не запустилось")
                 // Ждём, пока ядро поднимет туннель, и проверяем связь именно через него.
@@ -140,21 +151,37 @@ class VpnService : android.net.VpnService() {
      * Проверка живости туннеля: запрос идёт через сеть VPN, поэтому проверяется
      * именно туннель, а не прямой интернет устройства.
      */
+    /** Адрес сервера текущего маршрута (из конфига), чтобы проверять его напрямую. */
+    @Volatile private var serverHost: String = ""
+    @Volatile private var serverPort: Int = 443
+
+    private fun parseServer(cfg: String) {
+        runCatching {
+            val o = org.json.JSONObject(cfg).getJSONArray("outbounds").getJSONObject(0)
+            val vn = o.getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)
+            serverHost = vn.getString("address"); serverPort = vn.optInt("port", 443)
+        }
+    }
+
     /**
-     * Проверка живости туннеля через само ядро Xray: запрос идёт через исходящий
-     * маршрут ядра, поэтому проверяется именно сервер. Сеть VPN нашему приложению
-     * не видна (оно исключено из туннеля), поэтому через неё проверять нельзя —
-     * из-за этого раньше рабочее соединение рвалось каждые ~20 секунд.
+     * Проверка живости: ядро работает и сервер принимает TCP-соединение.
+     * Сокет защищён protect(), поэтому идёт мимо туннеля, напрямую к серверу.
+     * Никаких вызовов внутрь Go-ядра — они могли ронять приложение.
      */
     private fun probeTunnel(): Boolean {
-        val c = core ?: return false
-        if (!c.isRunning) return false
-        for (url in PROBE_URLS) {
+        if (core?.isRunning != true) return false
+        if (serverHost.isEmpty()) return true
+        repeat(2) {
             try {
-                val ms = c.measureDelay(url)
-                if (ms > 0) { lastDelay = ms; return true }
+                java.net.Socket().use { s ->
+                    protect(s)
+                    val t0 = System.currentTimeMillis()
+                    s.connect(java.net.InetSocketAddress(serverHost, serverPort), 5000)
+                    lastDelay = System.currentTimeMillis() - t0
+                    return true
+                }
             } catch (t: Throwable) {
-                Log.w("ZD-Xray", "probe $url: ${t.message}")
+                Log.w("ZD-Xray", "probe $serverHost:$serverPort: ${t.message}")
             }
         }
         return false
@@ -186,14 +213,17 @@ class VpnService : android.net.VpnService() {
                 if (VpnServiceHolder.state() !is VpnServiceHolder.State.Connected) continue
                 if (core?.isRunning != true) {
                     Log.w("ZD-Xray", "ядро остановилось, перезапускаю маршрут $server")
-                    restartSame(server); return@Thread
+                    try { restartSame(server) } catch (t: Throwable) { saveError("restart: " + (t.message ?: t.javaClass.simpleName)) }
+                    return@Thread
                 }
                 if (probeTunnel()) { fails = 0; continue }
                 fails++
                 Log.w("ZD-Xray", "туннель не отвечает, попытка $fails")
                 if (fails >= 4) {
-                    if (sameRestarts < 1) { sameRestarts++; restartSame(server) }
-                    else { sameRestarts = 0; rotate(server) }
+                    try {
+                        if (sameRestarts < 1) { sameRestarts++; restartSame(server) }
+                        else { sameRestarts = 0; rotate(server) }
+                    } catch (t: Throwable) { saveError("watchdog: " + (t.message ?: t.javaClass.simpleName)) }
                     return@Thread
                 }
             }
