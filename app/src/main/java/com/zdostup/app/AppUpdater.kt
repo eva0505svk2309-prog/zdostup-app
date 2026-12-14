@@ -48,7 +48,7 @@ object AppUpdater {
     /** Спрашивает сервер о последней версии. null — сервер недоступен или ответа нет. */
     fun check(ctx: Context): Release? {
         return try {
-            val conn = URL("${ConfigStore.apiBase}/api/app-version").openConnection() as HttpURLConnection
+            val conn = URL("${ConfigStore.apiBase}/api/app-version?pkg=${ctx.packageName}&vc=${currentVersionCode(ctx)}").openConnection() as HttpURLConnection
             conn.connectTimeout = 20000
             conn.readTimeout = 30000
             conn.setRequestProperty("Accept", "application/json")
@@ -118,7 +118,20 @@ object AppUpdater {
     }
 
     /** Запускает системный установщик на скачанный APK. */
+    /** Android 8+: разрешено ли нам ставить APK. Если нет — открываем экран разрешения. */
+    fun ensureInstallAllowed(ctx: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+        if (ctx.packageManager.canRequestPackageInstalls()) return true
+        try {
+            ctx.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) { }
+        lastError = "Разрешите установку из этого приложения и нажмите «Обновить» ещё раз"
+        return false
+    }
+
     fun install(ctx: Context, apk: File): Boolean {
+        if (!ensureInstallAllowed(ctx)) return false
         return try {
             val uri: Uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", apk)
             val intent = Intent(Intent.ACTION_VIEW).apply {

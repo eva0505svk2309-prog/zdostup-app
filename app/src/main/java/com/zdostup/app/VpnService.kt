@@ -35,6 +35,8 @@ class VpnService : android.net.VpnService() {
     private var vpnNetwork: Network? = null
     private var routes: List<String> = emptyList()
     private var currentRoute: String = ""
+    @Volatile private var sameRestarts = 0
+    @Volatile private var lastDelay = 0L
 
     private val cm: ConnectivityManager
         get() = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -105,10 +107,11 @@ class VpnService : android.net.VpnService() {
                     // Маршрут не даёт трафик: переходим на следующий, не выключая VPN.
                     Log.w("ZD-Xray", "туннель не поднялся на маршруте $server, переключаюсь")
                     saveError("Маршрут $server не отвечает")
-                    rotate(server)
+                    if (sameRestarts < 1) { sameRestarts++; restartSame(server) } else { sameRestarts = 0; rotate(server) }
                     return@Thread
                 }
                 VpnServiceHolder.set(VpnServiceHolder.State.Connected(server))
+                Log.i("ZD-Xray", "туннель жив, задержка ${lastDelay} мс")
                 (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
                     .notify(NOTIF_ID, notification("Подключено: $server"))
                 startWatchdog(server)
@@ -137,60 +140,78 @@ class VpnService : android.net.VpnService() {
      * Проверка живости туннеля: запрос идёт через сеть VPN, поэтому проверяется
      * именно туннель, а не прямой интернет устройства.
      */
+    /**
+     * Проверка живости туннеля через само ядро Xray: запрос идёт через исходящий
+     * маршрут ядра, поэтому проверяется именно сервер. Сеть VPN нашему приложению
+     * не видна (оно исключено из туннеля), поэтому через неё проверять нельзя —
+     * из-за этого раньше рабочее соединение рвалось каждые ~20 секунд.
+     */
     private fun probeTunnel(): Boolean {
-        val net = vpnNetwork ?: return false
-        return try {
-            val c = net.openConnection(URL("https://www.gstatic.com/generate_204")) as HttpURLConnection
-            c.connectTimeout = 6000; c.readTimeout = 6000; c.instanceFollowRedirects = false
-            c.connect()
-            val code = c.responseCode
-            c.disconnect()
-            code in 200..399
-        } catch (t: Throwable) {
-            // Сеть VPN есть, но приложение исключено из маршрутизации и не может
-            // использовать её напрямую: считаем туннель живым, если ядро работает.
-            core?.isRunning == true
+        val c = core ?: return false
+        if (!c.isRunning) return false
+        for (url in PROBE_URLS) {
+            try {
+                val ms = c.measureDelay(url)
+                if (ms > 0) { lastDelay = ms; return true }
+            } catch (t: Throwable) {
+                Log.w("ZD-Xray", "probe $url: ${t.message}")
+            }
         }
+        return false
     }
 
-    /** Ждёт до 20 секунд, пока туннель начнёт отвечать. */
+    /** Ждёт до 30 секунд, пока туннель начнёт отвечать. */
     private fun awaitTunnel(): Boolean {
         repeat(10) {
             if (stopping.get()) return false
             if (probeTunnel()) return true
-            try { Thread.sleep(2000L) } catch (e: InterruptedException) { return false }
+            try { Thread.sleep(3000L) } catch (e: InterruptedException) { return false }
         }
         return false
     }
 
     /**
-     * Watchdog: пока VPN включён, проверяем туннель каждые 15 секунд.
-     * Три неудачи подряд — значит соединение отвалилось: перезапускаем ядро
-     * на следующем маршруте. Маршруты кончились — пробуем снова по кругу.
+     * Watchdog: пока VPN включён, проверяем туннель раз в 30 секунд.
+     * Сбой засчитывается, только если ядро не ответило ни по одному адресу.
+     * 4 сбоя подряд (~2 минуты без связи) — сначала перезапуск на ТОМ ЖЕ маршруте,
+     * и только если он снова не ожил — переход на следующий маршрут.
      */
     private fun startWatchdog(server: String) {
         watchdog?.interrupt()
         watchdog = Thread({
             var fails = 0
             while (!stopping.get()) {
-                try { Thread.sleep(15000L) } catch (e: InterruptedException) { return@Thread }
+                try { Thread.sleep(30000L) } catch (e: InterruptedException) { return@Thread }
                 if (stopping.get()) return@Thread
                 if (VpnServiceHolder.state() !is VpnServiceHolder.State.Connected) continue
                 if (core?.isRunning != true) {
-                    Log.w("ZD-Xray", "ядро остановилось, переподключаю")
-                    rotate(server); continue
-                }
-                if (vpnNetwork == null) {
-                    // сеть VPN ещё не отдана — не считаем это обрывом
-                    continue
+                    Log.w("ZD-Xray", "ядро остановилось, перезапускаю маршрут $server")
+                    restartSame(server); return@Thread
                 }
                 if (probeTunnel()) { fails = 0; continue }
                 fails++
                 Log.w("ZD-Xray", "туннель не отвечает, попытка $fails")
-                if (fails >= 3) { fails = 0; rotate(server) }
+                if (fails >= 4) {
+                    if (sameRestarts < 1) { sameRestarts++; restartSame(server) }
+                    else { sameRestarts = 0; rotate(server) }
+                    return@Thread
+                }
             }
         }, "zd-watchdog")
         watchdog!!.start()
+    }
+
+    /** Перезапуск ядра на том же маршруте со свежим конфигом. */
+    private fun restartSame(server: String) {
+        if (!reconnecting.compareAndSet(false, true)) return
+        try {
+            runCatching { core?.stopLoop() }; core = null
+            runCatching { tun?.close() }; tun = null
+            VpnServiceHolder.set(VpnServiceHolder.State.Connecting)
+            ConfigStore.fetchAndSave(this, server)
+            val cfg = ConfigStore.load(this)?.toString() ?: return
+            launch(cfg, server)
+        } finally { reconnecting.set(false) }
     }
 
     /** Переход на следующий маршрут по кругу с перезапуском ядра. */
@@ -215,6 +236,7 @@ class VpnService : android.net.VpnService() {
         }
         val cfg = ConfigStore.load(this)?.toString() ?: return
         currentRoute = next
+        sameRestarts = 0
         launch(cfg, next)
     }
 
@@ -239,5 +261,7 @@ class VpnService : android.net.VpnService() {
         getSharedPreferences("zd_diag", Context.MODE_PRIVATE).edit()
             .putString("last_error", message).putLong("last_error_at", System.currentTimeMillis()).apply()
     }
-    companion object { const val CH="zd_vpn"; const val NOTIF_ID=42; const val ACTION_STOP="com.zdostup.app.STOP_VPN" }
+    companion object {
+        val PROBE_URLS = listOf("https://www.gstatic.com/generate_204", "https://cp.cloudflare.com/generate_204", "https://www.google.com/generate_204")
+        const val CH="zd_vpn"; const val NOTIF_ID=42; const val ACTION_STOP="com.zdostup.app.STOP_VPN" }
 }
