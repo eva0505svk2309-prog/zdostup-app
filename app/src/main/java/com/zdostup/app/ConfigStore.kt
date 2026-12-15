@@ -96,7 +96,17 @@ object ConfigStore {
                 "&route=" + URLEncoder.encode(wanted, "UTF-8")
             val obj = get(ctx, "$apiBase/api/client-config?device=$enc$routeParam")
                 ?: return "Сервер недоступен"
-            if (!obj.optBoolean("ok", false)) return obj.optString("error", "Ошибка сервера")
+            if (!obj.optBoolean("ok", false)) {
+                val err = obj.optString("error", "Ошибка сервера")
+                // Сервер больше не знает наш ключ устройства (например, его удалила
+                // очистка). Не оставляем клиент без доступа: сбрасываем ключ и
+                // сразу получаем новый первичным подключением.
+                if (err.contains("unknown device", true)) {
+                    saveDevice(ctx, "")
+                    return fetchAndSave(ctx, route)
+                }
+                return err
+            }
             saveConfig(ctx, obj)
             null
         } catch (e: Exception) {
