@@ -9,8 +9,8 @@ android {
     applicationId = "com.zdostup.app"
     minSdk = 24
     targetSdk = 34
-    versionCode = 20
-    versionName = "1.0.20"
+    versionCode = 21
+    versionName = "1.0.21"
   }
   buildTypes {
     release { isMinifyEnabled = false }
