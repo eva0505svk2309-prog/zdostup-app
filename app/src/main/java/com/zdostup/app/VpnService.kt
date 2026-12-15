@@ -19,8 +19,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * VPN-сервис.
  *
  * Механики:
- *  1) Авто-реконнект: watchdog постоянно проверяет туннель и перезапускает ядро
- *     либо переключается на следующий маршрут. Поток watchdog не завершается.
+ *  1) Авто-реконнект: supervisor постоянно проверяет туннель и перезапускает ядро
+ *     либо переключается на следующий маршрут. Поток supervisor не завершается
+ *     и никогда сам не выключает VPN: любой обрыв чинится автоматически.
  *  2) Ротация маршрутов: маршруты приходят с сервера, клиент перебирает их по кругу.
  *  3) Состояние никогда не застревает в «Подключение…»: любой исход либо Connected,
  *     либо Disconnected с текстом ошибки.
@@ -29,10 +30,26 @@ class VpnService : android.net.VpnService() {
     private var tun: ParcelFileDescriptor? = null
     private var core: CoreController? = null
     private var worker: Thread? = null
-    private var watchdog: Thread? = null
+    private var supervisor: Thread? = null
     private val stopping = AtomicBoolean(false)
-    /** Ротация и реконнект не должны идти в два потока сразу. */
-    private val reconnecting = AtomicBoolean(false)
+    /**
+     * Переподключения не должны идти в два потока сразу.
+     *
+     * Раньше здесь стоял общий AtomicBoolean: restartSame() занимал его, а внутри
+     * звал rotate(), который этот же флаг уже не мог взять. Из-за этого при
+     * первом же обрыве ядро само выключалось с ошибкой «Все маршруты недоступны»,
+     * и туннель приходилось перевключать вручную. Теперь флаг защищает только
+     * одну попытку supervisor-потока, а вложенные вызовы идут свободно.
+     */
+    private val reconnectBusy = AtomicBoolean(false)
+    /** Секрет для сериализации операций с ядром (tun/core). */
+    private val coreLock = Any()
+    /**
+     * Поколение попытки подключения. Каждый запуск ядра получает свой номер,
+     * и поток прошлой попытки не может больше менять состояние: иначе старый
+     * поток, дождавшись неудачи, помечал свежее соединение как «Отключено».
+     */
+    @Volatile private var generation = 0
     /** Инициализация нативного ядра — один раз за жизнь процесса. */
     private val coreEnvReady = AtomicBoolean(false)
 
@@ -68,6 +85,7 @@ class VpnService : android.net.VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        VpnServiceHolder.setServiceActive(true)
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { th, ex ->
             runCatching {
@@ -107,12 +125,14 @@ class VpnService : android.net.VpnService() {
         if (!r.isNullOrBlank()) routes = r.split("|").filter { it.isNotBlank() }
         currentRoute = server
         stopping.set(false)
+        startSupervisor(server)
         launch(cfg, server)
         return START_STICKY
     }
 
     /** Создаёт туннель, стартует ядро и проверяет реальный выход в интернет. */
     private fun launch(cfg: String, server: String) {
+        val gen = ++generation
         worker = Thread({
             val callback = object : CoreCallbackHandler {
                 override fun startup(): Long = 0L
@@ -129,7 +149,12 @@ class VpnService : android.net.VpnService() {
                     coreEnvReady.set(true)
                 }
                 val t = buildTun()
-                if (t == null) { shutdown("Не удалось создать VPN-туннель"); return@Thread }
+                if (t == null) {
+                    // Не выключаем VPN: supervisor повторит попытку через 15 секунд.
+                    saveError("Не удалось создать VPN-туннель")
+                    VpnServiceHolder.set(VpnServiceHolder.State.Disconnected("Не удалось создать VPN-туннель"))
+                    return@Thread
+                }
                 tun = t
                 val c = Libv2ray.newCoreController(callback)
                 core = c
@@ -140,24 +165,35 @@ class VpnService : android.net.VpnService() {
                     Log.w("ZD-Xray", "туннель не поднялся на маршруте $server")
                     saveError("Маршрут $server не отвечает")
                     // Не застреваем: сразу пробуем следующий маршрут, затем выходим с ошибкой.
+                    if (gen != generation) return@Thread
                     if (!rotate(server)) {
-                        shutdown("Маршрут $server не отвечает")
+                        // Маршрутов больше нет — не выключаем VPN: supervisor
+                        // повторит попытку через 15 секунд.
+                        Log.w("ZD-Xray", "следующий маршрут недоступен, оставляю туннель включённым")
+                        saveError("Маршруты временно недоступны, повторяю автоматически")
                     }
                     return@Thread
                 }
+                if (gen != generation || stopping.get()) return@Thread
                 lastGoodConfig = cfg
                 lastGoodRoute = server
                 sameRestarts = 0
                 VpnServiceHolder.set(VpnServiceHolder.State.Connected(server))
                 (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
                     .notify(NOTIF_ID, notification("Подключено: $server"))
-                startWatchdog(server)
             } catch (t: Throwable) {
                 if (stopping.get()) { shutdown(null); return@Thread }
+                if (gen != generation) return@Thread
                 val msg = t.message ?: t.javaClass.simpleName
                 Log.w("ZD-Xray", "connect failed: $msg")
                 saveError(msg)
-                shutdown(msg)
+                // Раньше здесь был shutdown(msg) — из-за этого любой сбой при
+                // подключении окончательно выключал VPN и требовал ручного
+                // перевключения. Теперь показываем ошибку и оставляем туннель
+                // включённым: supervisor сам повторит попытку.
+                VpnServiceHolder.set(VpnServiceHolder.State.Disconnected(msg))
+                (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
+                    .notify(NOTIF_ID, notification("Переподключение: $server"))
             }
         }, "zd-xray")
         worker!!.start()
@@ -240,108 +276,119 @@ class VpnService : android.net.VpnService() {
     }
 
     /**
-     * Watchdog: работает всё время, пока VPN включён.
-     * Проверяет туннель раз в 20 секунд. 3 неудачи подряд (~1 минута) — реконнект:
-     * сначала тот же маршрут, затем следующий по кругу. Поток не завершается.
+     * Supervisor: работает всё время, пока VPN включён.
+     *
+     * Две задачи:
+     *  1) Пока туннель в состоянии Connected — проверять его и переподключать при обрыве.
+     *  2) Если зависли в «Подключение…» — повторить попытку, а не выключать VPN.
+     *
+     * Ключевое отличие от прежнего watchdog: он НИКОГДА не выключает ядро сам.
+     * Любая неудача заканчивается либо новым подключением, либо ожиданием
+     * следующей попытки. Раньше неудачная ротация приводила к shutdown(),
+     * и туннель приходилось перевключать вручную раз в час-два.
      */
-    private fun startWatchdog(server: String) {
-        watchdog?.interrupt()
-        watchdog = Thread({
+    private fun startSupervisor(server: String) {
+        supervisor?.interrupt()
+        supervisor = Thread({
             var fails = 0
+            var stuck = 0
             while (!stopping.get()) {
-                try { Thread.sleep(20000L) } catch (e: InterruptedException) { return@Thread }
+                try { Thread.sleep(15000L) } catch (e: InterruptedException) { return@Thread }
                 if (stopping.get()) return@Thread
                 val st = VpnServiceHolder.state()
-                if (st !is VpnServiceHolder.State.Connected) continue
-                if (core?.isRunning != true) {
-                    Log.w("ZD-Xray", "ядро остановилось, перезапускаю маршрут $server")
+                if (st is VpnServiceHolder.State.Connected) {
+                    stuck = 0
+                    if (core?.isRunning == true && probeTunnel()) { fails = 0; continue }
+                    fails++
+                    Log.w("ZD-Xray", "туннель не отвечает, неудачных проверок: $fails")
+                    // Три неудачи подряд (~45 секунд) — переподключаемся.
+                    if (fails < 3) continue
                     fails = 0
-                    if (!restartSame(server)) {
-                        if (!rotate(server)) shutdown("Ядро VPN остановилось")
+                    if (!reconnect(server)) {
+                        Log.w("ZD-Xray", "переподключение не удалось, пробую другой маршрут")
+                        if (!rotate(server)) saveError("Маршруты временно недоступны, пробую снова")
                     }
                     continue
                 }
-                if (probeTunnel()) { fails = 0; continue }
-                fails++
-                Log.w("ZD-Xray", "туннель не отвечает, попытка $fails")
-                if (fails >= 3) {
-                    fails = 0
-                    val ok = if (sameRestarts < 1) { sameRestarts++; restartSame(server) } else { sameRestarts = 0; rotate(server) }
-                    if (!ok) {
-                        // Ни один маршрут не поднялся — останавливаемся с честной ошибкой,
-                        // чтобы пользователь увидел причину, а не вечное «Подключение…».
-                        shutdown("Все маршруты недоступны")
-                    }
+                // Не Connected: либо зависли в «Подключение…», либо ядро упало.
+                stuck++
+                if (stuck < 2) continue
+                stuck = 0
+                Log.w("ZD-Xray", "состояние $st, пробую переподключиться")
+                if (!reconnect(server)) {
+                    if (!rotate(server)) saveError("Маршруты временно недоступны, пробую снова")
                 }
             }
-        }, "zd-watchdog")
-        watchdog!!.start()
+        }, "zd-supervisor")
+        supervisor!!.start()
     }
 
-    /** Перезапуск ядра на том же маршруте. true — соединение снова поднято. */
-    private fun restartSame(server: String): Boolean {
-        if (!reconnecting.compareAndSet(false, true)) return false
+    /**
+     * Переподключение на текущем маршруте: свежий конфиг и новый туннель.
+     * Возвращает false, если подняться не удалось — VPN при этом остаётся включён.
+     */
+    private fun reconnect(server: String): Boolean {
+        if (!reconnectBusy.compareAndSet(false, true)) return false
         try {
-            stopCore()
-            VpnServiceHolder.set(VpnServiceHolder.State.Connecting)
-            val fetched = ConfigStore.fetchAndSave(this, server)
-            val cfg = ConfigStore.load(this)?.toString() ?: lastGoodConfig
-            if (cfg == null) { shutdown("Нет конфигурации для переподключения"); return false }
-            if (fetched != null) Log.w("ZD-Xray", "конфиг не обновился ($fetched), беру сохранённый")
-            launch(cfg, server)
-            return true
+            return synchronized(coreLock) {
+                stopCore()
+                VpnServiceHolder.set(VpnServiceHolder.State.Connecting)
+                val target = server.ifBlank { lastGoodRoute }
+                val fetched = runCatching { ConfigStore.fetchAndSave(this, target.ifBlank { null }) }.getOrNull()
+                val cfg = ConfigStore.load(this)?.toString() ?: lastGoodConfig
+                if (cfg == null) { saveError("Нет конфигурации для переподключения"); return@synchronized false }
+                if (fetched != null) Log.w("ZD-Xray", "конфиг не обновился ($fetched), беру сохранённый")
+                launch(cfg, target)
+                true
+            }
         } catch (t: Throwable) {
-            saveError("restart: " + (t.message ?: t.javaClass.simpleName))
+            saveError("reconnect: " + (t.message ?: t.javaClass.simpleName))
             val cfg = lastGoodConfig
-            if (cfg == null) { shutdown("Переподключение не удалось"); return false }
-            try { launch(cfg, server); return true } catch (e: Throwable) { shutdown("Переподключение не удалось"); return false }
-        } finally { reconnecting.set(false) }
+            if (cfg == null) return false
+            return try { launch(cfg, server); true } catch (e: Throwable) { false }
+        } finally { reconnectBusy.set(false) }
     }
 
     /** Полный перезапуск с нуля (после потери сети). */
     private fun restartFromScratch(server: String) {
-        if (!reconnecting.compareAndSet(false, true)) return
-        try {
+        val cfg = lastGoodConfig
+        if (cfg == null) { shutdown("Нет конфигурации"); return }
+        synchronized(coreLock) {
             stopCore()
             VpnServiceHolder.set(VpnServiceHolder.State.Connecting)
-            val target = server.ifBlank { lastGoodRoute }
-            val fetched = runCatching { ConfigStore.fetchAndSave(this, target.ifBlank { null }) }.getOrNull()
-            val cfg = ConfigStore.load(this)?.toString() ?: lastGoodConfig
-            if (cfg == null) { shutdown("Нет конфигурации"); return }
-            if (fetched != null) Log.w("ZD-Xray", "сеть появилась, конфиг не обновился ($fetched)")
-            launch(cfg, target)
-        } catch (t: Throwable) {
-            saveError("reconnect: " + (t.message ?: t.javaClass.simpleName))
-            shutdown("Не удалось восстановить соединение")
-        } finally { reconnecting.set(false) }
+            try { launch(cfg, server.ifBlank { lastGoodRoute }) }
+            catch (t: Throwable) { saveError("reconnect: " + (t.message ?: t.javaClass.simpleName)) }
+        }
     }
 
     /** Переход на следующий маршрут по кругу. true — есть куда переключиться. */
-    private fun rotate(server: String): Boolean {
-        if (!reconnecting.compareAndSet(false, true)) return false
-        try { return rotateInner(server) } finally { reconnecting.set(false) }
-    }
+    private fun rotate(server: String): Boolean = synchronized(coreLock) { rotateLocked(server) }
 
-    private fun rotateInner(server: String): Boolean {
+    private fun rotateLocked(server: String): Boolean {
         val next = nextRoute() ?: return false
         Log.i("ZD-Xray", "переключаюсь на маршрут $next")
-        stopCore()
-        VpnServiceHolder.set(VpnServiceHolder.State.Connecting)
-        val err = runCatching { ConfigStore.fetchAndSave(this, next) }.getOrElse { it.message ?: "ошибка" }
-        if (err != null) {
-            Log.w("ZD-Xray", "не удалось получить конфиг $next: $err")
-            // Конфиг прежнего маршрута у нас есть — поднимаем его и пробуем дальше по кругу.
-            val fallback = lastGoodConfig
-            if (fallback != null) {
-                try { launch(fallback, server); return true } catch (e: Throwable) { }
+        return try {
+            stopCore()
+            VpnServiceHolder.set(VpnServiceHolder.State.Connecting)
+            val err = runCatching { ConfigStore.fetchAndSave(this, next) }.getOrElse { it.message ?: "ошибка" }
+            if (err != null) {
+                Log.w("ZD-Xray", "не удалось получить конфиг $next: $err")
+                // Конфиг прежнего маршрута у нас есть — поднимаем его.
+                val fallback = lastGoodConfig
+                if (fallback != null) {
+                    try { launch(fallback, server); return true } catch (e: Throwable) { }
+                }
+                return false
             }
-            return rotateInner(next)
+            val cfg = ConfigStore.load(this)?.toString() ?: lastGoodConfig ?: return false
+            currentRoute = next
+            sameRestarts = 0
+            launch(cfg, next)
+            true
+        } catch (t: Throwable) {
+            saveError("rotate: " + (t.message ?: t.javaClass.simpleName))
+            false
         }
-        val cfg = ConfigStore.load(this)?.toString() ?: lastGoodConfig ?: return false
-        currentRoute = next
-        sameRestarts = 0
-        launch(cfg, next)
-        return true
     }
 
     private fun nextRoute(): String? {
@@ -362,14 +409,14 @@ class VpnService : android.net.VpnService() {
 
     @Synchronized private fun shutdown(error: String?) {
         if (!stopping.compareAndSet(false, true) && error == null) return
-        watchdog?.interrupt(); watchdog = null
+        supervisor?.interrupt(); supervisor = null
         stopCore()
         saveError(error)
         VpnServiceHolder.set(VpnServiceHolder.State.Disconnected(error))
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }; stopSelf()
     }
     override fun onRevoke() { shutdown("Разрешение VPN отозвано"); super.onRevoke() }
-    override fun onDestroy() { shutdown(null); super.onDestroy() }
+    override fun onDestroy() { shutdown(null); VpnServiceHolder.setServiceActive(false); super.onDestroy() }
     private fun saveError(message: String?) {
         getSharedPreferences("zd_diag", Context.MODE_PRIVATE).edit()
             .putString("last_error", message).putLong("last_error_at", System.currentTimeMillis()).apply()

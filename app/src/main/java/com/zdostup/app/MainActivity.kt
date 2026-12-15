@@ -562,7 +562,10 @@ class MainActivity : AppCompatActivity() {
     // ---------------- подключение ----------------
     private fun toggle() {
         val st = VpnServiceHolder.state()
-        if (st is VpnServiceHolder.State.Connected || st is VpnServiceHolder.State.Connecting) {
+        // Сервис может быть жив, но в состоянии Disconnected (ошибка обрыва) —
+        // тогда кнопка его выключает, а не пытается включить поверх.
+        if (st is VpnServiceHolder.State.Connected || st is VpnServiceHolder.State.Connecting ||
+            VpnServiceHolder.serviceActive()) {
             VpnServiceHolder.set(VpnServiceHolder.State.Disconnected())
             ContextCompat.startForegroundService(this, Intent(this, VpnService::class.java).setAction(VpnService.ACTION_STOP))
             container?.getChildAt(0)?.let { if (it.findViewById<TextView>(R.id.timer) != null) updateHome(it) }
