@@ -116,8 +116,12 @@ class VpnService : android.net.VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) { shutdown(null); return START_NOT_STICKY }
+        // Android 12+ требует startForeground() в первые 5 секунд после
+        // startForegroundService(), иначе сервис убивается с
+        // ForegroundServiceDidNotStartInTimeException. Поэтому уведомление
+        // поднимаем ДО любой обработки запроса — включая ACTION_STOP.
         startForeground(NOTIF_ID, notification("Подключение…"))
+        if (intent?.action == ACTION_STOP) { shutdown(null); return START_NOT_STICKY }
         if (worker?.isAlive == true || core != null) return START_STICKY
         val cfg = intent?.getStringExtra("config") ?: run { shutdown("Нет конфигурации"); return START_NOT_STICKY }
         val server = intent.getStringExtra("server") ?: "server"
@@ -413,7 +417,8 @@ class VpnService : android.net.VpnService() {
         stopCore()
         saveError(error)
         VpnServiceHolder.set(VpnServiceHolder.State.Disconnected(error))
-        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }; stopSelf()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        runCatching { stopSelf() }
     }
     override fun onRevoke() { shutdown("Разрешение VPN отозвано"); super.onRevoke() }
     override fun onDestroy() { shutdown(null); VpnServiceHolder.setServiceActive(false); super.onDestroy() }
