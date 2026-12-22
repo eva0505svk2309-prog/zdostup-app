@@ -39,15 +39,15 @@ jobs:
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/keystore.jks
           BT=$ANDROID_HOME/build-tools/34.0.0
           $BT/zipalign -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk app-release-aligned.apk
-          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --ks-key-alias ${{ secrets.KEY_ALIAS }} --out zashishchenny-dostup-1.0.25.apk app-release-aligned.apk
-          $BT/apksigner verify --print-certs zashishchenny-dostup-1.0.25.apk
+          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --ks-key-alias ${{ secrets.KEY_ALIAS }} --out zashishchenny-dostup-1.0.26.apk app-release-aligned.apk
+          $BT/apksigner verify --print-certs zashishchenny-dostup-1.0.26.apk
       - name: Publish APK release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload v1.0.25 zashishchenny-dostup-1.0.25.apk --repo "${{ github.repository }}" --clobber || \
-          gh release create v1.0.25 zashishchenny-dostup-1.0.25.apk --repo "${{ github.repository }}" --title "1.0.25 — докачка APK при обрыве связи" --notes "Исправлена ошибка «Не удалось скачать: Software caused connection abort»: загрузка APK теперь продолжается с места обрыва (докачка по Range, до 4 попыток) и при неудаче автоматически переключается на запасной адрес сервера. Сервер тоже отдаёт файл частями по Range. Раньше файл 150 МБ приходилось качать с нуля, и соединение на телефоне обрывалось."
+          gh release upload v1.0.26 zashishchenny-dostup-1.0.26.apk --repo "${{ github.repository }}" --clobber || \
+          gh release create v1.0.26 zashishchenny-dostup-1.0.26.apk --repo "${{ github.repository }}" --title "1.0.26 — профиль показывает реальный доступ" --notes "Профиль больше не врёт: при возврате в приложение тариф, дата окончания и число дней обновляются с сервера, поэтому бессрочный доступ показывается как «бессрочный», а не как «пробный» с нулём дней. Успешное подключение стирает старую ошибку из диагностики — сообщение «Разрешение VPN отозвано» больше не висит вечно. Сервер отдаёт APK частями по Range при любом запросе, поэтому докачка не срывается."
       - name: Summary
         run: |
-          echo "### Клиент 1.0.25 собран" >> $GITHUB_STEP_SUMMARY
+          echo "### Клиент 1.0.26 собран" >> $GITHUB_STEP_SUMMARY
           echo "Докачка APK при обрыве связи: загрузка продолжается с места обрыва, есть запасные адреса." >> $GITHUB_STEP_SUMMARY
