@@ -183,6 +183,9 @@ class VpnService : android.net.VpnService() {
                 lastGoodRoute = server
                 sameRestarts = 0
                 VpnServiceHolder.set(VpnServiceHolder.State.Connected(server))
+                // Успешное соединение стирает прежнюю ошибку: иначе в диагностике
+                // навсегда висит «Разрешение VPN отозвано» от прошлой попытки.
+                clearError()
                 (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
                     .notify(NOTIF_ID, notification("Подключено: $server"))
             } catch (t: Throwable) {
@@ -422,6 +425,12 @@ class VpnService : android.net.VpnService() {
     }
     override fun onRevoke() { shutdown("Разрешение VPN отозвано"); super.onRevoke() }
     override fun onDestroy() { shutdown(null); VpnServiceHolder.setServiceActive(false); super.onDestroy() }
+    /** Стирает сохранённую ошибку: соединение снова работает. */
+    private fun clearError() {
+        getSharedPreferences("zd_diag", Context.MODE_PRIVATE).edit()
+            .remove("last_error").remove("last_error_at").apply()
+    }
+
     private fun saveError(message: String?) {
         getSharedPreferences("zd_diag", Context.MODE_PRIVATE).edit()
             .putString("last_error", message).putLong("last_error_at", System.currentTimeMillis()).apply()
