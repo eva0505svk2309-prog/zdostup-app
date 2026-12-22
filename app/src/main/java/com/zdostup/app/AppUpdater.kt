@@ -78,43 +78,63 @@ object AppUpdater {
      */
     var lastError: String = ""
 
+
+    /** Запасные адреса APK: если основной не отвечает — берём следующий. */
+    private val FALLBACK_SOURCES = listOf(
+        "https://vpn.domstareishin.ru/api/apk",
+        "https://vpn-bot-production-8de0ead2.up.railway.app/api/apk"
+    )
+    /** Скачивает файл с докачкой: при обрыве продолжаем с последнего полученного байта. */
+    private fun fetchOnce(url: String, out: File, onProgress: ((Int) -> Unit)?): Boolean {
+        val have = if (out.exists()) out.length() else 0L
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 30000
+        conn.readTimeout = 60000
+        conn.setRequestProperty("Accept", "application/vnd.android.package-archive")
+        if (have > 0) conn.setRequestProperty("Range", "bytes=$have-")
+        conn.connect()
+        val code = conn.responseCode
+        if (code != 200 && code != 206) {
+            conn.disconnect()
+            throw Exception("Сервер не отдал файл (код $code)")
+        }
+        val append = code == 206 && have > 0
+        val total = conn.contentLength + (if (append) have else 0L)
+        var got = if (append) have else 0L
+        conn.inputStream.use { inp ->
+            out.outputStream().use { os ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = inp.read(buf)
+                    if (n <= 0) break
+                    os.write(buf, 0, n)
+                    got += n
+                    if (total > 0) onProgress?.invoke(((got * 100) / total).toInt())
+                }
+            }
+        }
+        conn.disconnect()
+        if (total > 0 && got < total) throw Exception("Файл докачался не полностью")
+        return true
+    }
+
     fun download(ctx: Context, url: String, onProgress: ((Int) -> Unit)? = null): File? {
         lastError = ""
         val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
         val out = File(dir, "zashishchenny-dostup.apk")
-        return try {
-            val conn = URL(url).openConnection() as HttpURLConnection
-            conn.connectTimeout = 30000
-            conn.readTimeout = 120000
-            conn.setRequestProperty("Accept", "application/vnd.android.package-archive")
-            conn.connect()
-            if (conn.responseCode != 200) {
-                lastError = "Сервер не отдал файл (код ${conn.responseCode})"
-                return null
-            }
-            val total = conn.contentLength
-            var got = 0L
-            conn.inputStream.use { inp ->
-                out.outputStream().use { os ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        val n = inp.read(buf)
-                        if (n <= 0) break
-                        os.write(buf, 0, n)
-                        got += n
-                        if (total > 0) onProgress?.invoke(((got * 100) / total).toInt())
-                    }
+        val sources = listOf(url) + FALLBACK_SOURCES
+        for (src in sources) {
+            repeat(4) { attempt ->
+                try {
+                    fetchOnce(src, out, onProgress)
+                    return out
+                } catch (e: Exception) {
+                    lastError = "Не удалось скачать: " + (e.message ?: "нет связи")
                 }
             }
-            if (total > 0 && got < total) {
-                lastError = "Файл докачался не полностью"
-                return null
-            }
-            out
-        } catch (e: Exception) {
-            lastError = "Не удалось скачать: " + (e.message ?: "нет связи")
-            null
         }
+        out.delete()
+        return null
     }
 
     /** Запускает системный установщик на скачанный APK. */
