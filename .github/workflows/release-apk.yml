@@ -39,15 +39,15 @@ jobs:
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/keystore.jks
           BT=$ANDROID_HOME/build-tools/34.0.0
           $BT/zipalign -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk app-release-aligned.apk
-          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --ks-key-alias ${{ secrets.KEY_ALIAS }} --out zashishchenny-dostup-1.0.23.apk app-release-aligned.apk
-          $BT/apksigner verify --print-certs zashishchenny-dostup-1.0.23.apk
+          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --ks-key-alias ${{ secrets.KEY_ALIAS }} --out zashishchenny-dostup-1.0.24.apk app-release-aligned.apk
+          $BT/apksigner verify --print-certs zashishchenny-dostup-1.0.24.apk
       - name: Publish APK release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload v1.0.23 zashishchenny-dostup-1.0.23.apk --repo "${{ github.repository }}" --clobber || \
-          gh release create v1.0.23 zashishchenny-dostup-1.0.23.apk --repo "${{ github.repository }}" --title "1.0.23 — Android 12+ не убивает сервис VPN" --notes "Исправлена ошибка ForegroundServiceDidNotStartInTimeException: foreground-уведомление теперь поднимается сразу при старте сервиса, до обработки запроса, включая остановку. Раньше на Android 12+ сервис VPN убивался системой, и приложение показывало «Отключено» с этой ошибкой в диагностике."
+          gh release upload v1.0.24 zashishchenny-dostup-1.0.24.apk --repo "${{ github.repository }}" --clobber || \
+          gh release create v1.0.24 zashishchenny-dostup-1.0.24.apk --repo "${{ github.repository }}" --title "1.0.24 — Android 12+ не убивает сервис VPN" --notes "Исправлена ошибка ForegroundServiceDidNotStartInTimeException: foreground-уведомление теперь поднимается сразу при старте сервиса, до обработки запроса, включая остановку. Раньше на Android 12+ сервис VPN убивался системой, и приложение показывало «Отключено» с этой ошибкой в диагностике."
       - name: Summary
         run: |
-          echo "### Клиент 1.0.23 собран" >> $GITHUB_STEP_SUMMARY
+          echo "### Клиент 1.0.24 собран" >> $GITHUB_STEP_SUMMARY
           echo "Автовосстановление, двухслойная проверка туннеля, страховка от зависания." >> $GITHUB_STEP_SUMMARY
