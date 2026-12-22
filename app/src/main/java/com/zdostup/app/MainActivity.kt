@@ -80,6 +80,10 @@ class MainActivity : AppCompatActivity() {
         handler.postDelayed({ rescueStuckConnecting() }, 2000)
         // Периодическая страховка, пока приложение на экране.
         handler.postDelayed(connectingWatcher, 30000L)
+        // Мета-данные подписки обновляем при возврате в приложение: раньше
+        // профиль показывал устаревшие «нет доступа / trial / 0 дней», хотя
+        // сервер уже выдал бессрочный доступ.
+        handler.postDelayed({ refreshMeta() }, 800)
     }
 
     private val connectingWatcher = object : Runnable {
@@ -381,7 +385,13 @@ class MainActivity : AppCompatActivity() {
         val until = meta.optLong("until", 0L)
         v.findViewById<TextView>(R.id.prof_until).text = "Действует до: " +
             if (until > 0) SimpleDateFormat("d MMMM yyyy", Locale("ru")).format(Date(until * 1000)) else "—"
-        v.findViewById<TextView>(R.id.prof_plan).text = "Тариф: " + meta.optString("plan", "—")
+        val planRu = when (meta.optString("plan", "")) {
+            "permanent" -> "бессрочный"
+            "trial" -> "пробный"
+            "" -> "—"
+            else -> meta.optString("plan", "—")
+        }
+        v.findViewById<TextView>(R.id.prof_plan).text = "Тариф: " + planRu
         v.findViewById<TextView>(R.id.m_support).setOnClickListener { openUri(ConfigStore.botUrl) }
         v.findViewById<TextView>(R.id.m_channel).setOnClickListener { openUri(ConfigStore.channelUrl) }
         v.findViewById<TextView>(R.id.m_mira).setOnClickListener { openUri(ConfigStore.miraLink) }
@@ -647,7 +657,13 @@ class MainActivity : AppCompatActivity() {
     private fun refreshMeta() {
         io.submit {
             ConfigStore.fetchAndSave(this)
-            runOnUiThread { container?.getChildAt(0)?.let { if (it.findViewById<TextView>(R.id.timer) != null) updateHome(it) } }
+            runOnUiThread {
+                val top = container?.getChildAt(0)
+                if (top != null) {
+                    if (top.findViewById<TextView>(R.id.timer) != null) updateHome(top)
+                    if (top.findViewById<TextView>(R.id.prof_until) != null) showProfile()
+                }
+            }
         }
     }
 
