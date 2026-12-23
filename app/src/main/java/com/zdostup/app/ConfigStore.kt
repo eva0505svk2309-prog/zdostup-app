@@ -66,6 +66,21 @@ object ConfigStore {
     private fun saveConfig(ctx: Context, obj: JSONObject) {
         val cfg = obj.getJSONObject("config")
         cfg.put("server", obj.optString("server"))
+        // Маршруты для перебора: клиент умеет только vless/reality.
+        // В лёгком ядре нет транспорта xhttp, такой маршрут клиент не
+        // поднимает и зависает на нём вместо того, чтобы взять рабочий.
+        val info = obj.optJSONArray("routes_info")
+        val reality = ArrayList<String>()
+        if (info != null) {
+            for (i in 0 until info.length()) {
+                val row = info.optJSONObject(i) ?: continue
+                if (row.optString("type") == "reality") {
+                    val n = row.optString("name")
+                    if (n.isNotBlank()) reality.add(n)
+                }
+            }
+        }
+        if (reality.isNotEmpty()) obj.put("routes", org.json.JSONArray(reality))
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY, cfg.toString()).putString(KEY_META, obj.toString()).apply()
     }
