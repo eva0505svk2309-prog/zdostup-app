@@ -31,23 +31,28 @@ jobs:
           unzip -q gradle.zip -d /opt
           mkdir -p app/libs
           curl -L --retry 3 -o app/libs/libv2ray.aar https://github.com/2dust/AndroidLibXrayLite/releases/download/v26.12.2/libv2ray.aar
+      - name: Read version
+        id: ver
+        run: echo "VERSION=$(grep versionName app/build.gradle.kts | head -1 | sed 's/.*versionName = \"\([^\"]*\)\" */\1/')" >> $GITHUB_OUTPUT
       - name: Build and sign
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          VERSION: ${{ steps.ver.outputs.VERSION }}
         run: |
           /opt/gradle-8.7/bin/gradle assembleRelease --no-daemon
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/keystore.jks
           BT=$ANDROID_HOME/build-tools/34.0.0
           $BT/zipalign -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk app-release-aligned.apk
-          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --ks-key-alias ${{ secrets.KEY_ALIAS }} --out zashishchenny-dostup-1.0.28.apk app-release-aligned.apk
-          $BT/apksigner verify --print-certs zashishchenny-dostup-1.0.28.apk
+          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --ks-key-alias ${{ secrets.KEY_ALIAS }} --out zashishchenny-dostup-${VERSION}.apk app-release-aligned.apk
+          $BT/apksigner verify --print-certs zashishchenny-dostup-${VERSION}.apk
       - name: Publish APK release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.VERSION }}
         run: |
-          gh release upload v1.0.28 zashishchenny-dostup-1.0.28.apk --repo "${{ github.repository }}" --clobber || \
-          gh release create v1.0.28 zashishchenny-dostup-1.0.28.apk --repo "${{ github.repository }}" --title "1.0.28 — сервис VPN больше не падает с ForegroundServiceDidNotStartInTimeException" --notes "Сервис VPN больше не падает: foreground-уведомление поднимается сразу в onCreate, а не только в onStartCommand, и передаётся с типом specialUse, как требует Android 14. Раньше система успевала убить сервис с ForegroundServiceDidNotStartInTimeException до того, как он успевал поднять уведомление. Если Android всё же запрещает foreground-запуск, приложение поднимает сервис обычным способом, а не падает с ошибкой."
+          gh release upload "v${VERSION}" zashishchenny-dostup-${VERSION}.apk --repo "${{ github.repository }}" --clobber || \
+          gh release create "v${VERSION}" zashishchenny-dostup-${VERSION}.apk --repo "${{ github.repository }}" --title "${VERSION} — клиент принимает transport=tcp и не рвёт туннель на Reality-маршрутах" --notes "Клиент принимает сетевой транспорт tcp (сервер больше не отдаёт raw): раньше ядро AndroidLibXrayLite знало только tcp, и Reality-маршрут с raw ронял туннель сразу после подключения. Плюс прежний фикс foreground-уведомления."
       - name: Summary
         run: |
-          echo "### Клиент 1.0.28 собран" >> $GITHUB_STEP_SUMMARY
-          echo "Foreground-сервис: уведомление поднимается в onCreate, тип specialUse, падение ForegroundServiceDidNotStartInTimeException устранено." >> $GITHUB_STEP_SUMMARY
+          echo "### Клиент собран" >> $GITHUB_STEP_SUMMARY
+          echo "Версия: ${VERSION}" >> $GITHUB_STEP_SUMMARY
