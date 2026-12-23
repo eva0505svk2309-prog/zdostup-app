@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import android.os.Handler
 import android.os.Looper
 import android.view.LayoutInflater
@@ -669,7 +670,7 @@ class MainActivity : AppCompatActivity() {
                     putExtra("server", cfg.optString("server"))
                     putExtra("routes", eff.joinToString("|"))
                 })
-            }.onFailure { toast(e.message ?: "Ошибка запуска") }
+            }.onFailure { err -> toast(err.message ?: "Ошибка запуска") }
         }
         // Переключением маршрутов управляет только сервис: второй цикл здесь
         // перезапускал VPN поверх рабочего соединения.
