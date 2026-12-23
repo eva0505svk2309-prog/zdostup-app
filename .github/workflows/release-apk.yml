@@ -39,15 +39,15 @@ jobs:
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/keystore.jks
           BT=$ANDROID_HOME/build-tools/34.0.0
           $BT/zipalign -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk app-release-aligned.apk
-          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --ks-key-alias ${{ secrets.KEY_ALIAS }} --out zashishchenny-dostup-1.0.27.apk app-release-aligned.apk
-          $BT/apksigner verify --print-certs zashishchenny-dostup-1.0.27.apk
+          $BT/apksigner sign --ks app/keystore.jks --ks-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --key-pass pass:${{ secrets.KEYSTORE_PASSWORD }} --ks-key-alias ${{ secrets.KEY_ALIAS }} --out zashishchenny-dostup-1.0.28.apk app-release-aligned.apk
+          $BT/apksigner verify --print-certs zashishchenny-dostup-1.0.28.apk
       - name: Publish APK release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload v1.0.27 zashishchenny-dostup-1.0.27.apk --repo "${{ github.repository }}" --clobber || \
-          gh release create v1.0.27 zashishchenny-dostup-1.0.27.apk --repo "${{ github.repository }}" --title "1.0.27 — клиент больше не зависает на неподдерживаемом маршруте" --notes "Клиент больше не зависает: в список перебора попадают только маршруты vless/reality, которые умеет лёгкое ядро приложения. Раньше в ротацию отдавался XHTTP-маршрут, клиент пытался поднять его как reality и зависал без трафика. Сервер отдаёт клиенту только рабочие reality-маршруты, а если выбран маршрут другого типа — молча берёт лучший доступный. Проверка живости ноды больше не стучится по адресу неподдерживаемого транспорта."
+          gh release upload v1.0.28 zashishchenny-dostup-1.0.28.apk --repo "${{ github.repository }}" --clobber || \
+          gh release create v1.0.28 zashishchenny-dostup-1.0.28.apk --repo "${{ github.repository }}" --title "1.0.28 — сервис VPN больше не падает с ForegroundServiceDidNotStartInTimeException" --notes "Сервис VPN больше не падает: foreground-уведомление поднимается сразу в onCreate, а не только в onStartCommand, и передаётся с типом specialUse, как требует Android 14. Раньше система успевала убить сервис с ForegroundServiceDidNotStartInTimeException до того, как он успевал поднять уведомление. Если Android всё же запрещает foreground-запуск, приложение поднимает сервис обычным способом, а не падает с ошибкой."
       - name: Summary
         run: |
-          echo "### Клиент 1.0.27 собран" >> $GITHUB_STEP_SUMMARY
-          echo "Ротация маршрутов: в перебор идут только reality-маршруты, XHTTP больше не роняет клиент." >> $GITHUB_STEP_SUMMARY
+          echo "### Клиент 1.0.28 собран" >> $GITHUB_STEP_SUMMARY
+          echo "Foreground-сервис: уведомление поднимается в onCreate, тип specialUse, падение ForegroundServiceDidNotStartInTimeException устранено." >> $GITHUB_STEP_SUMMARY
