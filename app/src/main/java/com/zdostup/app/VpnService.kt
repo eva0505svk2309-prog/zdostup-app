@@ -91,6 +91,10 @@ class VpnService : android.net.VpnService() {
         // поднимался из другого места (deep link, восстановление), Android
         // убивал его с ForegroundServiceDidNotStartInTimeException.
         // Поэтому поднимаем уведомление сразу в onCreate.
+        // ВАЖНО: канал уведомлений должен существовать ДО startForeground() —
+        // иначе Android 8+ считает, что foreground-уведомление не поднято,
+        // и убивает сервис с ForegroundServiceDidNotStartInTimeException.
+        createChannel()
         promoteForeground("Подключение…")
         VpnServiceHolder.setServiceActive(true)
         val prev = Thread.getDefaultUncaughtExceptionHandler()
@@ -103,7 +107,6 @@ class VpnService : android.net.VpnService() {
             }
             prev?.uncaughtException(th, ex)
         }
-        createChannel()
         runCatching {
             val req = NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
@@ -140,6 +143,11 @@ class VpnService : android.net.VpnService() {
             }
         } catch (t: Throwable) {
             Log.w("ZD-Xray", "startForeground не сработал: " + (t.message ?: t.javaClass.simpleName))
+            runCatching {
+                getSharedPreferences("zd_diag", Context.MODE_PRIVATE).edit()
+                    .putString("last_error", "startForeground: " + (t.message ?: t.javaClass.simpleName))
+                    .commit()
+            }
             runCatching { startForeground(NOTIF_ID, notification(text)) }
         }
     }
