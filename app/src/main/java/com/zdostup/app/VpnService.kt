@@ -85,6 +85,13 @@ class VpnService : android.net.VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        // Android 14 требует, чтобы сервис, запущенный через
+        // startForegroundService(), поднял уведомление в первые секунды.
+        // Раньше это делалось только в onStartCommand, и если сервис
+        // поднимался из другого места (deep link, восстановление), Android
+        // убивал его с ForegroundServiceDidNotStartInTimeException.
+        // Поэтому поднимаем уведомление сразу в onCreate.
+        promoteForeground("Подключение…")
         VpnServiceHolder.setServiceActive(true)
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { th, ex ->
@@ -115,12 +122,34 @@ class VpnService : android.net.VpnService() {
             .setSmallIcon(android.R.drawable.ic_lock_lock).setOngoing(true).setContentIntent(pi).build()
     }
 
+    /**
+     * Поднимает foreground-уведомление.
+     *
+     * На Android 14 у сервиса объявлен foregroundServiceType=specialUse,
+     * и startForeground() без указания типа бросает исключение. Если
+     * уведомление не поднялось, сервис всё равно считается foreground'ом —
+     * иначе Android убьёт его с ForegroundServiceDidNotStartInTimeException.
+     */
+    private fun promoteForeground(text: String) {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIF_ID, notification(text),
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTIF_ID, notification(text))
+            }
+        } catch (t: Throwable) {
+            Log.w("ZD-Xray", "startForeground не сработал: " + (t.message ?: t.javaClass.simpleName))
+            runCatching { startForeground(NOTIF_ID, notification(text)) }
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Android 12+ требует startForeground() в первые 5 секунд после
         // startForegroundService(), иначе сервис убивается с
         // ForegroundServiceDidNotStartInTimeException. Поэтому уведомление
         // поднимаем ДО любой обработки запроса — включая ACTION_STOP.
-        startForeground(NOTIF_ID, notification("Подключение…"))
+        promoteForeground("Подключение…")
         if (intent?.action == ACTION_STOP) { shutdown(null); return START_NOT_STICKY }
         if (worker?.isAlive == true || core != null) return START_STICKY
         val cfg = intent?.getStringExtra("config") ?: run { shutdown("Нет конфигурации"); return START_NOT_STICKY }
@@ -430,8 +459,11 @@ class VpnService : android.net.VpnService() {
         stopCore()
         saveError(error)
         VpnServiceHolder.set(VpnServiceHolder.State.Disconnected(error))
-        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        // Уведомление снимаем ПОСЛЕ stopSelf: иначе система считает, что
+        // сервис, запущенный через startForegroundService, не поднял
+        // foreground, и бьёт ForegroundServiceDidNotStartInTimeException.
         runCatching { stopSelf() }
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
     }
     override fun onRevoke() { shutdown("Разрешение VPN отозвано"); super.onRevoke() }
     override fun onDestroy() { shutdown(null); VpnServiceHolder.setServiceActive(false); super.onDestroy() }
