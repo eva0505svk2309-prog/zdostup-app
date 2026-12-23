@@ -49,7 +49,7 @@ object ConfigStore {
         return null
     }
 
-    private fun get(ctx: Context, url: String): JSONObject? {
+    private fun get(ctx: Context?, url: String): JSONObject? {
         // Мобильная сеть и LTE-соты иногда отдают таймаут на первом запросе:
         // делаем две попытки с паузой, чтобы не выглядеть как «сервер недоступен».
         var lastError: Exception? = null
