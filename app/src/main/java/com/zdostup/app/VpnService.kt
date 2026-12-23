@@ -221,6 +221,16 @@ class VpnService : android.net.VpnService() {
     private fun parseServer(cfg: String) {
         runCatching {
             val o = org.json.JSONObject(cfg).getJSONArray("outbounds").getJSONObject(0)
+            val network = o.optJSONObject("streamSettings")?.optString("network", "raw") ?: "raw"
+            // Лёгкое ядро клиента умеет только vless/reality (network=raw).
+            // Если сервер прислал другой транспорт, адрес ноды для проверки
+            // живости не берём: иначе проба стучится не туда и маршрут
+            // выглядит мёртвым, хотя трафик мог бы идти.
+            if (network != "raw") {
+                Log.w("ZD-Xray", "транспорт $network не поддерживается клиентом, пропускаю")
+                serverHost = ""; serverPort = 0
+                return@runCatching
+            }
             val vn = o.getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)
             serverHost = vn.getString("address"); serverPort = vn.optInt("port", 443)
         }
