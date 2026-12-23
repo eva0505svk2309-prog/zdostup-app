@@ -82,6 +82,19 @@ object ConfigStore {
     private fun saveConfig(ctx: Context, obj: JSONObject) {
         val cfg = obj.getJSONObject("config")
         cfg.put("server", obj.optString("server"))
+        // Reality-транспорт: ядро клиента (AndroidLibXrayLite) знает только
+        // "tcp". Если сервер пришлёт "raw" или "xtls-rprx-vision" в flow,
+        // клиент поднимает туннель и сразу его роняет. Приводим к "tcp"
+        // и убираем flow на стороне клиента — так работает всегда.
+        try {
+            val outs = cfg.getJSONArray("outbounds")
+            for (i in 0 until outs.length()) {
+                val o = outs.getJSONObject(i)
+                val st = o.optJSONObject("streamSettings") ?: continue
+                if (st.optString("network", "tcp") != "tcp") st.put("network", "tcp")
+                st.remove("flow")
+            }
+        } catch (e: Exception) { }
         // Маршруты для перебора: клиент умеет только vless/reality.
         // В лёгком ядре нет транспорта xhttp, такой маршрут клиент не
         // поднимает и зависает на нём вместо того, чтобы взять рабочий.
