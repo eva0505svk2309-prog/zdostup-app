@@ -17,9 +17,12 @@ object ConfigStore {
     private const val KEY_META = "meta"
     private const val KEY_INSTALL = "install_id"
     private const val KEY_ROUTE = "selected_route"
+    private const val KEY_ROUTES = "selected_routes"
 
-    /** Адрес API: задаётся при сборке. */
-    const val apiBase = "https://vpn-bot-production-8de0ead2.up.railway.app"
+    /** Адрес API: основной домен + запасной (railway). Мобильная сеть часто
+     *  плохо отвечает на up.railway.app — поэтому основной домен первый. */
+    const val apiBase = "https://vpn.domstareishin.ru"
+    const val apiFallback = "https://vpn-bot-production-8de0ead2.up.railway.app"
     const val botUrl = "https://t.me/zashishchenny_dostup_bot"
     const val channelUrl = "https://t.me/zashishchenny_dostup_official"
 
@@ -32,6 +35,19 @@ object ConfigStore {
 
     fun device(ctx: Context): String =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_DEV, "") ?: ""
+
+    /** Обёртка: пробует основной домен, при неудаче — запасной адрес. */
+    private fun getBoth(path: String): JSONObject? {
+        var err: Exception? = null
+        for (base in listOf(apiBase, apiFallback)) {
+            try {
+                val r = get(null, base + path)
+                if (r != null) return r
+            } catch (e: Exception) { err = e }
+        }
+        if (err != null) throw err
+        return null
+    }
 
     private fun get(ctx: Context, url: String): JSONObject? {
         // Мобильная сеть и LTE-соты иногда отдают таймаут на первом запросе:
@@ -80,7 +96,16 @@ object ConfigStore {
                 }
             }
         }
-        if (reality.isNotEmpty()) obj.put("routes", org.json.JSONArray(reality))
+        // Амстердам — первый маршрут: он стабильнее остальных.
+        val manual = selectedRoutes(ctx)
+        val ordered = ArrayList<String>()
+        if (manual.isNotEmpty()) {
+            for (m in manual) if (reality.contains(m)) ordered.add(m)
+        } else {
+            reality.filter { it.contains("Amsterdam", true) }.forEach { ordered.add(it) }
+            reality.filter { !it.contains("Amsterdam", true) }.forEach { ordered.add(it) }
+        }
+        if (ordered.isNotEmpty()) obj.put("routes", org.json.JSONArray(ordered))
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY, cfg.toString()).putString(KEY_META, obj.toString()).apply()
     }
@@ -91,7 +116,7 @@ object ConfigStore {
         var tok = device(ctx)
         if (tok.isEmpty()) {
             try {
-                val first = get(ctx, "$apiBase/api/client-bootstrap?install=${installId(ctx)}")
+                val first = getBoth("/api/client-bootstrap?install=${installId(ctx)}")
                     ?: return "Сервер первичного подключения недоступен"
                 if (!first.optBoolean("ok", false)) return first.optString("error", "Ошибка первичного подключения")
                 tok = first.optString("device", "")
@@ -109,7 +134,7 @@ object ConfigStore {
             val wanted = route ?: selectedRoute(ctx)
             val routeParam = if (wanted.isNullOrEmpty()) "" else
                 "&route=" + URLEncoder.encode(wanted, "UTF-8")
-            val obj = get(ctx, "$apiBase/api/client-config?device=$enc$routeParam")
+            val obj = getBoth("/api/client-config?device=$enc$routeParam")
                 ?: return "Сервер недоступен"
             if (!obj.optBoolean("ok", false)) {
                 val err = obj.optString("error", "Ошибка сервера")
@@ -149,6 +174,18 @@ object ConfigStore {
     fun selectedRoute(ctx: Context): String? {
         val v = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ROUTE, "") ?: ""
         return v.ifBlank { null }
+    }
+
+    /** Маршруты, отмеченные пользователем галочками (в выбранном порядке). */
+    fun selectedRoutes(ctx: Context): List<String> {
+        val v = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ROUTES, "") ?: ""
+        if (v.isBlank()) return emptyList()
+        return v.split("\u0001").filter { it.isNotBlank() }
+    }
+
+    fun setSelectedRoutes(ctx: Context, routes: List<String>) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_ROUTES, routes.joinToString("\u0001")).apply()
     }
 
     fun setSelectedRoute(ctx: Context, route: String?) {
