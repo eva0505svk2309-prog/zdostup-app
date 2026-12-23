@@ -416,34 +416,45 @@ class MainActivity : AppCompatActivity() {
             toast("Список серверов недоступен, подключитесь и попробуйте снова")
             return
         }
-        val current = ConfigStore.selectedRoute(this)
-        // Индекс 0 — автоматический выбор, дальше конкретные серверы.
+        // Отмеченные галочками серверы: пользователь выбирает вручную, порядок
+        // сохраняется — клиент перебирает именно его.
+        val checked = BooleanArray(routes.size) { i ->
+            val n = routes[i].optString("name")
+            val manual = ConfigStore.selectedRoutes(this)
+            if (manual.isNotEmpty()) n in manual else n.contains("Amsterdam", true)
+        }
         val labels = ArrayList<String>()
-        labels.add(if (current == null) "✓ Автоматически — сервер выберет лучший"
-                   else "Автоматически — сервер выберет лучший")
-        for (r in routes) {
+        for (i in routes.indices) {
+            val r = routes[i]
             val name = r.optString("name", "—")
             val typeRu = when (r.optString("type", "")) {
                 "reality" -> "VLESS"; "xhttp" -> "XHTTP"; "mtproto" -> "MTProto"; else -> ""
             }
             val msv = r.optInt("ms", 0)
             val mark = if (msv > 0) "$msv мс" else "нет замера"
-            val flag = if (name == current) "✓ " else ""
             val typePart = if (typeRu.isNotEmpty()) " · $typeRu" else ""
-            labels.add(flag + name + typePart + " · " + mark)
+            labels.add(name + typePart + " · " + mark)
         }
         AlertDialog.Builder(this)
-            .setTitle("Выбор сервера")
-            .setSingleChoiceItems(labels.toTypedArray(), -1) { dialog, which ->
-                dialog.dismiss()
-                val picked = if (which == 0) null else routes[which - 1].optString("name")
-                ConfigStore.setSelectedRoute(this, picked)
+            .setTitle("Выбор сервера\nОтметьте нужные — можно несколько")
+            .setMultiChoiceItems(labels.toTypedArray(), checked) { _, which, isChecked ->
+                checked[which] = isChecked
+            }
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Применить") { _, _ ->
+                val picked = ArrayList<String>()
+                for (i in routes.indices) if (checked[i]) picked.add(routes[i].optString("name"))
+                ConfigStore.setSelectedRoutes(this, picked)
+                ConfigStore.setSelectedRoute(this, picked.firstOrNull())
                 val st = VpnServiceHolder.state()
-                if (st is VpnServiceHolder.State.Connected || st is VpnServiceHolder.State.Connecting) {
-                    ContextCompat.startForegroundService(this,
-                        Intent(this, VpnService::class.java).setAction(VpnService.ACTION_STOP))
+                if (st is VpnServiceHolder.State.Connected || st is VpnServiceHolder.State.Connecting ||
+                    VpnServiceHolder.serviceActive()) {
+                    runCatching {
+                        ContextCompat.startForegroundService(this,
+                            Intent(this, VpnService::class.java).setAction(VpnService.ACTION_STOP))
+                    }
                 }
-                toast(if (picked == null) "Сервер выберет маршрут сам" else "Выбран сервер: $picked")
+                toast(if (picked.isEmpty()) "Сервер выберет маршрут сам" else "Серверы: " + picked.joinToString(", "))
                 handler.postDelayed({
                     io.submit {
                         val err = ConfigStore.fetchAndSave(this)
@@ -451,9 +462,8 @@ class MainActivity : AppCompatActivity() {
                             if (err != null) toast(err) else startVpn(ConfigStore.routes(this))
                         }
                     }
-                }, 600)
+                }, 800)
             }
-            .setNegativeButton("Отмена", null)
             .show()
     }
 
@@ -607,6 +617,8 @@ class MainActivity : AppCompatActivity() {
 
     /** Перебирает маршруты: если текущий не даёт трафика, подключаем следующий. */
     private fun startVpn(routes: List<String> = emptyList()) {
+        val manual = ConfigStore.selectedRoutes(this)
+        val eff = if (manual.isNotEmpty()) manual else routes
         val cfg = ConfigStore.load(this)
         if (cfg == null) { toast("Нет конфигурации"); return }
         startedAt = System.currentTimeMillis()
@@ -614,7 +626,7 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.startForegroundService(this, Intent(this, VpnService::class.java).apply {
                 putExtra("config", cfg.toString())
                 putExtra("server", cfg.optString("server"))
-                putExtra("routes", routes.joinToString("|"))
+                putExtra("routes", eff.joinToString("|"))
             })
         } catch (e: Exception) {
             // Android иногда запрещает foreground-запуск (сворачивание,
@@ -623,7 +635,7 @@ class MainActivity : AppCompatActivity() {
                 startService(Intent(this, VpnService::class.java).apply {
                     putExtra("config", cfg.toString())
                     putExtra("server", cfg.optString("server"))
-                    putExtra("routes", routes.joinToString("|"))
+                    putExtra("routes", eff.joinToString("|"))
                 })
             }.onFailure { toast(e.message ?: "Ошибка запуска") }
         }
