@@ -219,7 +219,8 @@ class MainActivity : AppCompatActivity() {
         val st = VpnServiceHolder.state()
         if (st is VpnServiceHolder.State.Connected || st is VpnServiceHolder.State.Connecting) {
             toast("Применяем: переподключаем VPN…")
-            ContextCompat.startForegroundService(this, Intent(this, VpnService::class.java).setAction(VpnService.ACTION_STOP))
+                    runCatching { stopService(Intent(this, VpnService::class.java)) }
+                    runCatching { startService(Intent(this, VpnService::class.java).setAction(VpnService.ACTION_STOP)) }
             handler.postDelayed({ startVpn(ConfigStore.routes(this)) }, 1500)
         } else toast("Сохранено. Применится при подключении")
     }
@@ -450,8 +451,8 @@ class MainActivity : AppCompatActivity() {
                 if (st is VpnServiceHolder.State.Connected || st is VpnServiceHolder.State.Connecting ||
                     VpnServiceHolder.serviceActive()) {
                     runCatching {
-                        ContextCompat.startForegroundService(this,
-                            Intent(this, VpnService::class.java).setAction(VpnService.ACTION_STOP))
+                        runCatching { stopService(Intent(this, VpnService::class.java)) }
+                        runCatching { startService(Intent(this, VpnService::class.java).setAction(VpnService.ACTION_STOP)) }
                     }
                 }
                 toast(if (picked.isEmpty()) "Сервер выберет маршрут сам" else "Серверы: " + picked.joinToString(", "))
@@ -587,7 +588,8 @@ class MainActivity : AppCompatActivity() {
         if (st is VpnServiceHolder.State.Connected || st is VpnServiceHolder.State.Connecting ||
             VpnServiceHolder.serviceActive()) {
             VpnServiceHolder.set(VpnServiceHolder.State.Disconnected())
-            ContextCompat.startForegroundService(this, Intent(this, VpnService::class.java).setAction(VpnService.ACTION_STOP))
+                    runCatching { stopService(Intent(this, VpnService::class.java)) }
+                    runCatching { startService(Intent(this, VpnService::class.java).setAction(VpnService.ACTION_STOP)) }
             container?.getChildAt(0)?.let { if (it.findViewById<TextView>(R.id.timer) != null) updateHome(it) }
             return
         }
@@ -601,6 +603,7 @@ class MainActivity : AppCompatActivity() {
             }
             val routes = ConfigStore.routes(this)
             runOnUiThread {
+                requestNotifyPermission()
                 val prep = android.net.VpnService.prepare(this)
                 if (prep != null) {
                     AlertDialog.Builder(this)
@@ -615,6 +618,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Android 13+ не показывает foreground-уведомление без разрешения.
+     * Без него сервис выглядит запущенным в фоне, и система может убить
+     * его с ForegroundServiceDidNotStartInTimeException. Просим один раз.
+     */
+    private fun requestNotifyPermission() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+            this, android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (granted) return
+        runCatching {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1002)
+        }
+    }
+
     /** Перебирает маршруты: если текущий не даёт трафика, подключаем следующий. */
     private fun startVpn(routes: List<String> = emptyList()) {
         val manual = ConfigStore.selectedRoutes(this)
@@ -622,17 +640,31 @@ class MainActivity : AppCompatActivity() {
         val cfg = ConfigStore.load(this)
         if (cfg == null) { toast("Нет конфигурации"); return }
         startedAt = System.currentTimeMillis()
+        val intent = Intent(this, VpnService::class.java).apply {
+            putExtra("config", cfg.toString())
+            putExtra("server", cfg.optString("server"))
+            putExtra("routes", eff.joinToString("|"))
+        }
+        // Кнопка «Подключиться» нажимается в видимой Activity, значит приложение
+        // на переднем плане. В этом случае сервис можно поднять обычным
+        // startService(): foreground-уведомление сервис поднимает сам из
+        // onCreate, и Android не считает сервис запущенным из фона.
+        // Раньше здесь был startForegroundService — на части прошивок
+        // (Android 14/15, REDMAGIC) процесс успевали убить до вызова
+        // startForeground, и система выдавала
+        // ForegroundServiceDidNotStartInTimeException.
+        // Поэтому основной путь — startService, а foreground-запуск остаётся
+        // запасным (если вдруг обычный запуск запрещён).
+        var started = false
         try {
-            ContextCompat.startForegroundService(this, Intent(this, VpnService::class.java).apply {
-                putExtra("config", cfg.toString())
-                putExtra("server", cfg.optString("server"))
-                putExtra("routes", eff.joinToString("|"))
-            })
+            startService(intent)
+            started = true
         } catch (e: Exception) {
-            // Android иногда запрещает foreground-запуск (сворачивание,
-            // ограничения фона). Тогда поднимаем сервис обычным способом.
+            Log.w("ZD-Client", "startService не сработал: " + (e.message ?: e.javaClass.simpleName))
+        }
+        if (!started) {
             runCatching {
-                startService(Intent(this, VpnService::class.java).apply {
+                ContextCompat.startForegroundService(this, Intent(this, VpnService::class.java).apply {
                     putExtra("config", cfg.toString())
                     putExtra("server", cfg.optString("server"))
                     putExtra("routes", eff.joinToString("|"))
