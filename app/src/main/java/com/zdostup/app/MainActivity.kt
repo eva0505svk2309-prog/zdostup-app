@@ -617,7 +617,15 @@ class MainActivity : AppCompatActivity() {
                 putExtra("routes", routes.joinToString("|"))
             })
         } catch (e: Exception) {
-            toast(e.message ?: "Ошибка запуска")
+            // Android иногда запрещает foreground-запуск (сворачивание,
+            // ограничения фона). Тогда поднимаем сервис обычным способом.
+            runCatching {
+                startService(Intent(this, VpnService::class.java).apply {
+                    putExtra("config", cfg.toString())
+                    putExtra("server", cfg.optString("server"))
+                    putExtra("routes", routes.joinToString("|"))
+                })
+            }.onFailure { toast(e.message ?: "Ошибка запуска") }
         }
         // Переключением маршрутов управляет только сервис: второй цикл здесь
         // перезапускал VPN поверх рабочего соединения.
