@@ -87,14 +87,9 @@ class VpnService : android.net.VpnService() {
         super.onCreate()
         // Android 14 требует, чтобы сервис, запущенный через
         // startForegroundService(), поднял уведомление в первые секунды.
-        // Раньше это делалось только в onStartCommand, и если сервис
-        // поднимался из другого места (deep link, восстановление), Android
-        // убивал его с ForegroundServiceDidNotStartInTimeException.
-        // Поэтому поднимаем уведомление сразу в onCreate.
-        // ВАЖНО: канал уведомлений должен существовать ДО startForeground() —
-        // иначе Android 8+ считает, что foreground-уведомление не поднято,
-        // и убивает сервис с ForegroundServiceDidNotStartInTimeException.
-        createChannel()
+        // Делаем это ПЕРВЫМ действием и в try/catch: любая мелочь не должна
+        // прерывать создание сервиса до вызова startForeground.
+        runCatching { createChannel() }
         promoteForeground("Подключение…")
         VpnServiceHolder.setServiceActive(true)
         val prev = Thread.getDefaultUncaughtExceptionHandler()
@@ -102,8 +97,7 @@ class VpnService : android.net.VpnService() {
             runCatching {
                 getSharedPreferences("zd_diag", Context.MODE_PRIVATE).edit()
                     .putString("last_error", "Сбой (" + th.name + "): " + (ex.javaClass.simpleName) + " " + (ex.message ?: "") +
-                        " @ " + (ex.stackTrace.firstOrNull()?.toString() ?: ""))
-                    .putLong("last_error_at", System.currentTimeMillis()).commit()
+                        " @ " + (ex.stackTrace.firstOrNull()?.toString() ?: "")).commit()
             }
             prev?.uncaughtException(th, ex)
         }
@@ -134,21 +128,35 @@ class VpnService : android.net.VpnService() {
      * иначе Android убьёт его с ForegroundServiceDidNotStartInTimeException.
      */
     private fun promoteForeground(text: String) {
-        try {
-            if (android.os.Build.VERSION.SDK_INT >= 29) {
-                startForeground(NOTIF_ID, notification(text),
-                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-            } else {
-                startForeground(NOTIF_ID, notification(text))
-            }
-        } catch (t: Throwable) {
-            Log.w("ZD-Xray", "startForeground не сработал: " + (t.message ?: t.javaClass.simpleName))
-            runCatching {
-                getSharedPreferences("zd_diag", Context.MODE_PRIVATE).edit()
-                    .putString("last_error", "startForeground: " + (t.message ?: t.javaClass.simpleName))
-                    .commit()
-            }
-            runCatching { startForeground(NOTIF_ID, notification(text)) }
+        // На разных прошивках (Android 14/15, REDMAGIC) вызов startForeground
+        // с типом specialUse иногда бросает исключение — тогда система считает,
+        // что foreground не поднят, и убивает сервис с
+        // ForegroundServiceDidNotStartInTimeException. Поэтому пробуем
+        // несколько способов и обязательно пишем результат в диагностику.
+        val notif = notification(text)
+        val attempts = ArrayList<String>()
+        var ok = false
+        fun attempt(name: String, block: () -> Unit) {
+            if (ok) return
+            try { block(); ok = true; attempts.add(name + ": ok") }
+            catch (t: Throwable) { attempts.add(name + ": " + (t.message ?: t.javaClass.simpleName)) }
+        }
+        // 1) тип из манифеста (specialUse) через ServiceCompat — самый совместимый путь
+        attempt("compat") {
+            androidx.core.app.ServiceCompat.startForeground(this, NOTIF_ID, notif, 0)
+        }
+        // 2) обычный вызов без типа
+        attempt("plain") { startForeground(NOTIF_ID, notif) }
+        // 3) явный тип specialUse
+        attempt("specialUse") {
+            startForeground(NOTIF_ID, notif,
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        }
+        if (!ok) {
+            Log.w("ZD-Xray", "foreground failed: " + attempts.joinToString(" | "))
+            saveError("Не удалось поднять уведомление VPN: " + attempts.joinToString(" | "))
+        } else {
+            Log.i("ZD-Xray", "foreground ok: " + attempts.joinToString(" | "))
         }
     }
 
@@ -472,8 +480,8 @@ class VpnService : android.net.VpnService() {
         // Уведомление снимаем ПОСЛЕ stopSelf: иначе система считает, что
         // сервис, запущенный через startForegroundService, не поднял
         // foreground, и бьёт ForegroundServiceDidNotStartInTimeException.
-        runCatching { stopSelf() }
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        runCatching { stopSelf() }
     }
     override fun onRevoke() { shutdown("Разрешение VPN отозвано"); super.onRevoke() }
     override fun onDestroy() { shutdown(null); VpnServiceHolder.setServiceActive(false); super.onDestroy() }
