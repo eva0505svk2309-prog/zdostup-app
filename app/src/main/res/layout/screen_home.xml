@@ -115,6 +115,43 @@
           android:textSize="14sp"/>
     </LinearLayout>
 
+    <LinearLayout
+        android:id="@+id/free_card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:orientation="vertical"
+        android:background="@drawable/bg_card"
+        android:padding="18dp">
+
+      <TextView
+          android:id="@+id/free_title"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:text="Доступ"
+          android:textColor="@color/text_main"
+          android:textSize="15sp"/>
+
+      <TextView
+          android:id="@+id/free_days"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:text="—"
+          android:textColor="@color/accent"
+          android:textSize="14sp"
+          android:layout_marginTop="4dp"/>
+
+      <TextView
+          android:id="@+id/ads_note"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:text=""
+          android:textColor="@color/text_dim"
+          android:textSize="13sp"
+          android:layout_marginTop="10dp"
+          android:visibility="gone"/>
+    </LinearLayout>
+
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
