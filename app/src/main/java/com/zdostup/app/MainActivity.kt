@@ -113,6 +113,41 @@ class MainActivity : AppCompatActivity() {
         val days = meta.optInt("days", 0)
         until.text = if (days > 0) "ещё " + days + " дн." else "—"
 
+        // Блок бесплатного доступа и рекламы. Сервер отдаёт state (trial/active/
+        // grace/none), ads и ad_free_days — по ним клиент честно показывает,
+        // сколько дней осталось бесплатно и когда включается реклама.
+        val freeTitle = v.findViewById<TextView>(R.id.free_title)
+        val freeDays = v.findViewById<TextView>(R.id.free_days)
+        val adsNote = v.findViewById<TextView>(R.id.ads_note)
+        val state = meta.optString("state", "")
+        val adsOn = meta.optBoolean("ads", false)
+        val adFree = meta.optInt("ad_free_days", 4)
+        if (freeTitle != null && freeDays != null && adsNote != null) {
+            when (state) {
+                "trial" -> {
+                    freeTitle.text = "Бесплатный доступ"
+                    freeDays.text = "Осталось " + days + " дн. без рекламы"
+                    adsNote.visibility = View.GONE
+                }
+                "grace" -> {
+                    freeTitle.text = "Доступ продолжается"
+                    freeDays.text = "Осталось " + days + " дн."
+                    adsNote.text = "Показывается реклама. Оплата убирает её и продлевает доступ."
+                    adsNote.visibility = View.VISIBLE
+                }
+                "active" -> {
+                    freeTitle.text = "Подписка активна"
+                    freeDays.text = if (days > 0) "Осталось " + days + " дн." else "Бессрочно"
+                    adsNote.visibility = View.GONE
+                }
+                else -> {
+                    freeTitle.text = "Доступ не активен"
+                    freeDays.text = "Продлите подписку в боте"
+                    adsNote.visibility = View.GONE
+                }
+            }
+        }
+
         when (st) {
             is VpnServiceHolder.State.Connected -> {
                 conn.text = "Подключено"
